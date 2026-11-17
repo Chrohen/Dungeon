@@ -47,6 +47,8 @@ public:
 	// (EffectAmount, PushDistance, StatusDuration) EffectIndex должен быть в пределах Effects
 	bool HasParam(const FAbilityParamKey& Key) const;
 
+	bool ValidateConfiguration(TArray<FString>& Errors) const;
+
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
 #endif

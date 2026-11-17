@@ -2,6 +2,20 @@
 #include "Algo/Sort.h"
 #include "Grid/GridModel.h"
 
+namespace
+{
+	bool HasClearLine(const FGridModel& Grid, FIntPoint From, FIntPoint To)
+	{
+		if (From == To || (From.X != To.X && From.Y != To.Y)) { return false; }
+		const FIntPoint Step(FMath::Sign(To.X - From.X), FMath::Sign(To.Y - From.Y));
+		for (FIntPoint Tile = From + Step; Tile != To + Step; Tile += Step)
+		{
+			if (!Grid.IsPassable(Tile)) { return false; }
+		}
+		return true;
+	}
+}
+
 int32 FAbilityRules::Distance(FIntPoint A, FIntPoint B)
 {
 	return FMath::Abs(A.X - B.X) + FMath::Abs(A.Y - B.Y);
@@ -167,6 +181,11 @@ bool FAbilityRules::MakeCast(const FBattleSimState& S, int32 SourceId, const FRe
 	}
 
 	// 2) направление
+	if (A.Targeting.Trajectory == ETrajectory::ClearLine && !HasClearLine(S.Grid, Source->Position, SelectedTile))
+	{
+		return false;
+	}
+
 	FAbilityCast Cast;
 	Cast.SourceId = SourceId;
 	Cast.SourcePosition = Source->Position;
@@ -202,6 +221,10 @@ bool FAbilityRules::MakeIntentCast(const FBattleSimState& S, int32 SourceId, con
 	Cast.SourceId = SourceId;
 	Cast.SourcePosition = Source->Position;
 	Cast.SelectedTile = Source->Position + Intent.SelectedOffset;
+	if (A.Targeting.Trajectory == ETrajectory::ClearLine && !HasClearLine(S.Grid, Source->Position, Cast.SelectedTile))
+	{
+		return false;
+	}
 	Cast.Direction = Intent.Direction;
 	Cast.TargetPoint = A.Targeting.Trajectory == ETrajectory::Projectile
 		? TraceProjectile(S.Grid, Source->Position, Cast.Direction, A.Targeting.MaxRange)
@@ -327,6 +350,8 @@ namespace
 		Event.Type = Type;
 		Event.UnitId = UnitId;
 		Event.OtherUnitId = OtherUnitId;
+		Event.Target = FBattleTargetRef::Unit(UnitId);
+		Event.OtherTarget = FBattleTargetRef::Unit(OtherUnitId);
 		Event.Amount = Amount;
 		Event.EffectIndex = EffectIndex;
 		return Event;

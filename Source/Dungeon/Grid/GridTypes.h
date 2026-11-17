@@ -53,8 +53,8 @@ struct FGridArea
 
 	bool Contains(const FIntPoint& Tile) const
 	{
-		return Tile.X >= Left && Tile.X < Left + Width
-			&& Tile.Y >= Top && Tile.Y < Top + Height;
+		return Tile.X >= Left && int64(Tile.X) < int64(Left) + Width
+			&& Tile.Y >= Top && int64(Tile.Y) < int64(Top) + Height;
 	}
 };
 
@@ -82,6 +82,16 @@ struct FGridOccupant
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	int32 UnitId = INDEX_NONE;
+};
+
+// Separate namespace and occupancy layer; an object never has a unit team.
+USTRUCT(BlueprintType)
+struct FGridObjectOccupant
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 ObjectId = INDEX_NONE;
 };
 
 // Входные данные для поиска доступных клеток

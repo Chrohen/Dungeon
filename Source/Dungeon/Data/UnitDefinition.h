@@ -42,6 +42,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TArray<FUnitAbilityEntry> Abilities;
 
+	bool ValidateConfiguration(TArray<FString>& Errors) const;
+
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
 #endif

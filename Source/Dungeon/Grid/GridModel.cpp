@@ -5,11 +5,13 @@ void FGridModel::Initialize(int32 InWidth, int32 InHeight, UTileTypeDefinition* 
 {
 	Width = FMath::Max(InWidth, 0);
 	Height = FMath::Max(InHeight, 0);
+	if (int64(Width) * Height > MAX_int32) { Width = Height = 0; }
 
 	FTileData DefaultTile;
 	DefaultTile.Type = DefaultType;
 	Tiles.Init(DefaultTile, Width * Height);
 	Occupants.Reset();
+	ObjectOccupants.Reset();
 }
 
 bool FGridModel::IsInside(FIntPoint Coord) const
@@ -33,7 +35,7 @@ void FGridModel::SetTileType(FIntPoint Coord, UTileTypeDefinition* Type)
 bool FGridModel::IsPassable(FIntPoint Coord) const
 {
 	const FTileData* Tile = GetTile(Coord);
-	return Tile != nullptr && Tile->Type != nullptr && Tile->Type->bPassable;
+	return Tile != nullptr && Tile->Type != nullptr && Tile->Type->bPassable && !IsObjectOccupied(Coord);
 }
 
 int32 FGridModel::GetMoveCost(FIntPoint Coord) const
@@ -49,6 +51,38 @@ const FGridOccupant* FGridModel::GetOccupant(FIntPoint Coord) const
 bool FGridModel::IsOccupied(FIntPoint Coord) const
 {
 	return Occupants.Contains(Coord);
+}
+
+const FGridObjectOccupant* FGridModel::GetObjectOccupant(FIntPoint Coord) const
+{
+	return ObjectOccupants.Find(Coord);
+}
+
+bool FGridModel::IsObjectOccupied(FIntPoint Coord) const
+{
+	return ObjectOccupants.Contains(Coord);
+}
+
+bool FGridModel::PlaceObject(const FGridObjectOccupant& Occupant, FIntPoint Coord)
+{
+	if (Occupant.ObjectId < 0 || !IsPassable(Coord) || IsOccupied(Coord))
+	{
+		return false;
+	}
+	for (const TPair<FIntPoint, FGridObjectOccupant>& Pair : ObjectOccupants)
+	{
+		if (Pair.Value.ObjectId == Occupant.ObjectId)
+		{
+			return false;
+		}
+	}
+	ObjectOccupants.Add(Coord, Occupant);
+	return true;
+}
+
+void FGridModel::RemoveObject(FIntPoint Coord)
+{
+	ObjectOccupants.Remove(Coord);
 }
 
 bool FGridModel::PlaceUnit(const FGridOccupant& Occupant, FIntPoint Coord)

@@ -35,6 +35,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FGridArea MonsterSpawnArea;
 
+	// LegacyClearance only. Scenario floors use UFloorDefinition::Waves.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	int32 WaveCount = 0;
 
@@ -55,6 +56,8 @@ public:
 	// 0 - новое случайное зерно в каждом бою, иначе фиксированное (для отладки)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	int32 RandomSeed = 0;
+
+	bool ValidateConfiguration(TArray<FString>& Errors, bool bLegacyWaves = true, TArray<FString>* Warnings = nullptr) const;
 
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;

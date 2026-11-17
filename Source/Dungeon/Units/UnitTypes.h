@@ -10,6 +10,14 @@ enum class EUnitTeam : uint8
 	Monster
 };
 
+UENUM(BlueprintType)
+enum class EHeroBattlePresence : uint8
+{
+	OnField,
+	Evacuated,
+	Dead
+};
+
 // Что юнит уже сделал за текущий ход
 USTRUCT(BlueprintType)
 struct FUnitTurnState

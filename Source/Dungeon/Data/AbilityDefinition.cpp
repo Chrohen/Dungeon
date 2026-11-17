@@ -14,16 +14,11 @@ bool UAbilityDefinition::HasParam(const FAbilityParamKey& Key) const
 	}
 }
 
-#if WITH_EDITOR
-EDataValidationResult UAbilityDefinition::IsDataValid(FDataValidationContext& Context) const
+bool UAbilityDefinition::ValidateConfiguration(TArray<FString>& Errors) const
 {
-	EDataValidationResult Result = Super::IsDataValid(Context);
+	const int32 InitialErrors = Errors.Num();
 
-	auto AddError = [&Context, &Result](const FString& Message)
-	{
-		Context.AddError(FText::FromString(Message));
-		Result = EDataValidationResult::Invalid;
-	};
+	auto AddError = [&Errors](const FString& Message) { Errors.Add(Message); };
 
 	if (Targeting.MinRange < 0 || Targeting.MinRange > Targeting.MaxRange)
 	{
@@ -34,14 +29,18 @@ EDataValidationResult UAbilityDefinition::IsDataValid(FDataValidationContext& Co
 	{
 		AddError(FString::Printf(TEXT("Cooldown must not be negative (got %d)."), Cooldown));
 	}
-	if (Targeting.Trajectory == ETrajectory::Projectile && Targeting.Shape != ETargetingShape::Cross)
+	if (Targeting.Trajectory != ETrajectory::Instant && Targeting.Shape != ETargetingShape::Cross)
 	{
-		AddError(TEXT("Projectile trajectory requires the Cross shape."));
+		AddError(TEXT("Projectile/ClearLine trajectory requires the Cross shape."));
 	}
 
 	// Направление определено только для формы "Крест" и минимальной дальности от 1
 	const bool bHasDirection = Targeting.Shape == ETargetingShape::Cross && Targeting.MinRange >= 1;
 	const TCHAR* DirectionRule = TEXT("requires a direction: Cross shape and MinRange >= 1");
+	if (Targeting.Trajectory != ETrajectory::Instant && !bHasDirection)
+	{
+		AddError(TEXT("Projectile/ClearLine trajectory requires Cross shape and MinRange >= 1."));
+	}
 
 	if ((Area.Type == EAreaType::Line || Area.Type == EAreaType::CrossLine || Area.Type == EAreaType::Path) && !bHasDirection)
 	{
@@ -87,8 +86,6 @@ EDataValidationResult UAbilityDefinition::IsDataValid(FDataValidationContext& Co
 		case EAbilityEffectType::UnitStatus:
 		case EAbilityEffectType::TileStatus:
 			//CURRENT-STAGE: состояния не используются, правила их пропускают
-			Context.AddWarning(FText::FromString(FString::Printf(
-				TEXT("Effects[%d]: %s effects are not used yet, the rules skip them."), Index, *UEnum::GetValueAsString(Effect.Type))));
 			break;
 		}
 	}
@@ -107,10 +104,23 @@ EDataValidationResult UAbilityDefinition::IsDataValid(FDataValidationContext& Co
 		}
 	}
 
-	if (Result == EDataValidationResult::NotValidated)
+	return Errors.Num() == InitialErrors;
+}
+
+#if WITH_EDITOR
+EDataValidationResult UAbilityDefinition::IsDataValid(FDataValidationContext& Context) const
+{
+	const EDataValidationResult Parent = Super::IsDataValid(Context);
+	TArray<FString> Errors;
+	ValidateConfiguration(Errors);
+	for (const FString& Error : Errors) { Context.AddError(FText::FromString(Error)); }
+	for (int32 Index = 0; Index < Effects.Num(); ++Index)
 	{
-		Result = EDataValidationResult::Valid;
+		if (Effects[Index].Type == EAbilityEffectType::UnitStatus || Effects[Index].Type == EAbilityEffectType::TileStatus)
+		{
+			Context.AddWarning(FText::FromString(FString::Printf(TEXT("Effects[%d]: status effects are not used yet, the rules skip them."), Index)));
+		}
 	}
-	return Result;
+	return Errors.IsEmpty() && Parent != EDataValidationResult::Invalid ? EDataValidationResult::Valid : EDataValidationResult::Invalid;
 }
 #endif

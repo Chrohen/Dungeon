@@ -4,6 +4,13 @@
 #include "Abilities/AbilityTypes.h"
 #include "MonsterAITypes.generated.h"
 
+UENUM(BlueprintType)
+enum class EAIPrimaryTarget : uint8
+{
+	Hero,
+	ProtectedObject
+};
+
 // Профиль поведения монстра: веса оценки вариантов действия
 USTRUCT(BlueprintType)
 struct FMonsterBehaviorProfile

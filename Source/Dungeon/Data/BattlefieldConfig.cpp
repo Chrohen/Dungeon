@@ -6,18 +6,14 @@
 #include "Misc/DataValidation.h"
 #include "Units/HeroUnit.h"
 
-#if WITH_EDITOR
-EDataValidationResult UBattlefieldConfig::IsDataValid(FDataValidationContext& Context) const
+bool UBattlefieldConfig::ValidateConfiguration(TArray<FString>& Errors, bool bLegacyWaves, TArray<FString>* Warnings) const
 {
-	EDataValidationResult Result = Super::IsDataValid(Context);
+	const int32 InitialErrors = Errors.Num();
 
-	auto AddError = [&Context, &Result](const FString& Message)
-	{
-		Context.AddError(FText::FromString(Message));
-		Result = EDataValidationResult::Invalid;
-	};
+	auto AddError = [&Errors](const FString& Message) { Errors.Add(Message); };
 
-	const bool bFieldValid = Width > 0 && Height > 0;
+	const bool bFieldValid = Width > 0 && Height > 0 && int64(Width) * Height <= MAX_int32;
+	if (!FMath::IsFinite(TileSize) || TileSize <= 0.f) { AddError(TEXT("TileSize must be finite and positive.")); }
 	if (!bFieldValid)
 	{
 		AddError(FString::Printf(TEXT("Width and Height must be greater than 0 (got %d x %d)."), Width, Height));
@@ -36,7 +32,7 @@ EDataValidationResult UBattlefieldConfig::IsDataValid(FDataValidationContext& Co
 			AddError(FString::Printf(TEXT("%s must have positive Width and Height (got %d x %d)."), Name, Area.Width, Area.Height));
 		}
 		else if (bFieldValid
-			&& (Area.Left < 0 || Area.Top < 0 || Area.Left + Area.Width > Width || Area.Top + Area.Height > Height))
+			&& (Area.Left < 0 || Area.Top < 0 || int64(Area.Left) + Area.Width > Width || int64(Area.Top) + Area.Height > Height))
 		{
 			AddError(FString::Printf(TEXT("%s (Left %d, Top %d, Width %d, Height %d) is outside the %d x %d field."),
 				Name, Area.Left, Area.Top, Area.Width, Area.Height, Width, Height));
@@ -88,7 +84,7 @@ EDataValidationResult UBattlefieldConfig::IsDataValid(FDataValidationContext& Co
 			AddError(FString::Printf(TEXT("HeroPlacements[%d]: %s UnitClass is not a subclass of AHeroUnit."), Index, *Hero->GetName()));
 		}
 
-		if (!HeroSpawnArea.Contains(Position))
+		if (!bFieldValid || Position.X < 0 || Position.X >= Width || Position.Y < 0 || Position.Y >= Height || !HeroSpawnArea.Contains(Position))
 		{
 			AddError(FString::Printf(TEXT("HeroPlacements[%d]: (%d, %d) is outside HeroSpawnArea."), Index, Position.X, Position.Y));
 		}
@@ -103,19 +99,19 @@ EDataValidationResult UBattlefieldConfig::IsDataValid(FDataValidationContext& Co
 		// Фактический тип клетки: переопределение, если задано, иначе DefaultTileType
 		const UTileTypeDefinition* const* Override = OverrideTypes.Find(Position);
 		const UTileTypeDefinition* EffectiveType = Override != nullptr ? *Override : DefaultTileType.Get();
-		if (EffectiveType != nullptr && !EffectiveType->bPassable)
+		if (EffectiveType == nullptr || !EffectiveType->bPassable)
 		{
 			AddError(FString::Printf(TEXT("HeroPlacements[%d]: tile (%d, %d) is impassable."), Index, Position.X, Position.Y));
 		}
 	}
 
-	if (WaveCount < 1)
+	if (bLegacyWaves && WaveCount < 1)
 	{
 		AddError(FString::Printf(TEXT("WaveCount must be at least 1 (got %d)."), WaveCount));
 	}
 
 	int32 MonstersPerWave = 0;
-	for (int32 Index = 0; Index < WaveComposition.Num(); ++Index)
+	for (int32 Index = 0; bLegacyWaves && Index < WaveComposition.Num(); ++Index)
 	{
 		if (WaveComposition[Index] == nullptr)
 		{
@@ -133,7 +129,7 @@ EDataValidationResult UBattlefieldConfig::IsDataValid(FDataValidationContext& Co
 	}
 
 	// Клетки появления монстров: переопределение типа, если задано, иначе DefaultTileType
-	if (bFieldValid && DefaultTileType != nullptr && MonstersPerWave > 0
+	if (Warnings != nullptr && bFieldValid && DefaultTileType != nullptr && MonstersPerWave > 0
 		&& MonsterSpawnArea.Width > 0 && MonsterSpawnArea.Height > 0)
 	{
 		int32 PassableTiles = 0;
@@ -155,15 +151,22 @@ EDataValidationResult UBattlefieldConfig::IsDataValid(FDataValidationContext& Co
 		}
 		if (PassableTiles < MonstersPerWave)
 		{
-			Context.AddWarning(FText::FromString(FString::Printf(
-				TEXT("MonsterSpawnArea has %d passable tiles, but a wave has %d monsters."), PassableTiles, MonstersPerWave)));
+			Warnings->Add(FString::Printf(
+				TEXT("MonsterSpawnArea has %d passable tiles, but a wave has %d monsters."), PassableTiles, MonstersPerWave));
 		}
 	}
 
-	if (Result == EDataValidationResult::NotValidated)
-	{
-		Result = EDataValidationResult::Valid;
-	}
-	return Result;
+	return Errors.Num() == InitialErrors;
+}
+
+#if WITH_EDITOR
+EDataValidationResult UBattlefieldConfig::IsDataValid(FDataValidationContext& Context) const
+{
+	const EDataValidationResult Parent = Super::IsDataValid(Context);
+	TArray<FString> Errors, Warnings;
+	ValidateConfiguration(Errors, true, &Warnings);
+	for (const FString& Error : Errors) { Context.AddError(FText::FromString(Error)); }
+	for (const FString& Warning : Warnings) { Context.AddWarning(FText::FromString(Warning)); }
+	return Errors.IsEmpty() && Parent != EDataValidationResult::Invalid ? EDataValidationResult::Valid : EDataValidationResult::Invalid;
 }
 #endif

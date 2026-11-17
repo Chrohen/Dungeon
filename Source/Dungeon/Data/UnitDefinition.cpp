@@ -3,16 +3,11 @@
 #include "Misc/DataValidation.h"
 #include "Units/DungeonUnit.h"
 
-#if WITH_EDITOR
-EDataValidationResult UUnitDefinition::IsDataValid(FDataValidationContext& Context) const
+bool UUnitDefinition::ValidateConfiguration(TArray<FString>& Errors) const
 {
-	EDataValidationResult Result = Super::IsDataValid(Context);
+	const int32 InitialErrors = Errors.Num();
 
-	auto AddError = [&Context, &Result](const FString& Message)
-	{
-		Context.AddError(FText::FromString(Message));
-		Result = EDataValidationResult::Invalid;
-	};
+	auto AddError = [&Errors](const FString& Message) { Errors.Add(Message); };
 
 	if (UnitClass == nullptr)
 	{
@@ -50,6 +45,7 @@ EDataValidationResult UUnitDefinition::IsDataValid(FDataValidationContext& Conte
 			}
 		}
 
+		Entry.Ability->ValidateConfiguration(Errors);
 		const int32 MaxLevel = Entry.Ability->GetMaxLevel();
 		if (Entry.Level < 1 || Entry.Level > MaxLevel)
 		{
@@ -58,10 +54,16 @@ EDataValidationResult UUnitDefinition::IsDataValid(FDataValidationContext& Conte
 		}
 	}
 
-	if (Result == EDataValidationResult::NotValidated)
-	{
-		Result = EDataValidationResult::Valid;
-	}
-	return Result;
+	return Errors.Num() == InitialErrors;
+}
+
+#if WITH_EDITOR
+EDataValidationResult UUnitDefinition::IsDataValid(FDataValidationContext& Context) const
+{
+	const EDataValidationResult Parent = Super::IsDataValid(Context);
+	TArray<FString> Errors;
+	ValidateConfiguration(Errors);
+	for (const FString& Error : Errors) { Context.AddError(FText::FromString(Error)); }
+	return Errors.IsEmpty() && Parent != EDataValidationResult::Invalid ? EDataValidationResult::Valid : EDataValidationResult::Invalid;
 }
 #endif

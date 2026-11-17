@@ -11,7 +11,11 @@ enum class ESelectionState : uint8
 	Locked,
 	Idle,
 	HeroSelected,
-	Aiming
+	Aiming,
+	Interacting,
+	Evacuating,
+	ConfirmEvacuation,
+	Placement
 };
 
 // Что под курсором. Tile - клетка плоскости поля, модели юнитов её не закрывают.

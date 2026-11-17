@@ -7,7 +7,7 @@
 class UTileTypeDefinition;
 
 // Состояние поля без зависимостей от актёров, мира и UI.
-// Инвариант: на клетке не больше одного юнита.
+// Инвариант: на клетке один юнит или один целый объект, без пересечения слоёв.
 USTRUCT()
 struct FGridModel
 {
@@ -26,7 +26,10 @@ struct FGridModel
 	UPROPERTY()
 	TMap<FIntPoint, FGridOccupant> Occupants;
 
-	// Заполняет поле тайлами DefaultType и убирает всех юнитов.
+	UPROPERTY()
+	TMap<FIntPoint, FGridObjectOccupant> ObjectOccupants;
+
+	// Заполняет поле тайлами DefaultType и очищает оба слоя занятости.
 	// Неположительные Width и Height дают пустое поле
 	void Initialize(int32 InWidth, int32 InHeight, UTileTypeDefinition* DefaultType);
 
@@ -38,7 +41,7 @@ struct FGridModel
 	// Меняет тип тайла. Вне поля ничего не делает
 	void SetTileType(FIntPoint Coord, UTileTypeDefinition* Type);
 
-	// Клетка внутри поля, у неё задан тип, и тип проходим
+	// Клетка внутри поля, тип проходим, целого объекта нет. Юниты проверяются отдельно.
 	bool IsPassable(FIntPoint Coord) const;
 
 	// Стоимость захода на клетку. Для клетки вне поля и непроходимой возвращает 0:
@@ -47,7 +50,13 @@ struct FGridModel
 
 	const FGridOccupant* GetOccupant(FIntPoint Coord) const;
 
+	// Unit occupancy only; object occupancy also affects IsPassable.
 	bool IsOccupied(FIntPoint Coord) const;
+
+	const FGridObjectOccupant* GetObjectOccupant(FIntPoint Coord) const;
+	bool IsObjectOccupied(FIntPoint Coord) const;
+	bool PlaceObject(const FGridObjectOccupant& Occupant, FIntPoint Coord);
+	void RemoveObject(FIntPoint Coord);
 
 	// false, если клетка занята, непроходима или вне поля
 	bool PlaceUnit(const FGridOccupant& Occupant, FIntPoint Coord);

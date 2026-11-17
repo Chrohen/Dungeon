@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Battle/BattleTargetTypes.h"
 #include "Grid/GridTypes.h"
 #include "AbilityTypes.generated.h"
 
@@ -19,7 +20,8 @@ UENUM(BlueprintType)
 enum class ETrajectory : uint8
 {
 	Instant,
-	Projectile
+	Projectile,
+	ClearLine
 };
 
 // Требование к выбранной клетке
@@ -60,7 +62,8 @@ enum class ETargetFilter : uint8
 {
 	AllUnits,
 	Enemies,
-	Allies
+	Allies,
+	UnitsAndDestructibleObjects
 };
 
 UENUM(BlueprintType)
@@ -112,7 +115,8 @@ enum class EAbilityEventType : uint8
 	Push,
 	Collision,
 	SourceMove,
-	Death
+	Death,
+	ObjectDestroyed
 };
 
 // Наведение: где можно выбрать клетку цели
@@ -384,6 +388,12 @@ struct FAbilityEvent
 	EAbilityEventType Type = EAbilityEventType::Damage;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FBattleTargetRef Target;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FBattleTargetRef OtherTarget;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	int32 UnitId = INDEX_NONE;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
@@ -404,6 +414,10 @@ struct FAbilityEvent
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	int32 EffectIndex = INDEX_NONE;
+
+	// Legacy unit fields remain readable while callers move to typed references.
+	FBattleTargetRef GetTarget() const { return Target.IsValid() ? Target : FBattleTargetRef::Unit(UnitId); }
+	FBattleTargetRef GetOtherTarget() const { return OtherTarget.IsValid() ? OtherTarget : FBattleTargetRef::Unit(OtherUnitId); }
 };
 
 // Полный результат способности в порядке событий
@@ -421,10 +435,15 @@ struct FAbilityOutcome
 	// Суммарный урон юниту, включая столкновения
 	int32 GetDamageTo(int32 UnitId) const
 	{
+		return GetDamageTo(FBattleTargetRef::Unit(UnitId));
+	}
+
+	int32 GetDamageTo(FBattleTargetRef Target) const
+	{
 		int32 Total = 0;
 		for (const FAbilityEvent& Event : Events)
 		{
-			if (Event.Type == EAbilityEventType::Damage && Event.UnitId == UnitId)
+			if (Event.Type == EAbilityEventType::Damage && Event.GetTarget() == Target)
 			{
 				Total += Event.Amount;
 			}
@@ -436,7 +455,7 @@ struct FAbilityOutcome
 	{
 		return Events.ContainsByPredicate([UnitId](const FAbilityEvent& Event)
 		{
-			return Event.Type == EAbilityEventType::Death && Event.UnitId == UnitId;
+			return Event.Type == EAbilityEventType::Death && Event.GetTarget() == FBattleTargetRef::Unit(UnitId);
 		});
 	}
 

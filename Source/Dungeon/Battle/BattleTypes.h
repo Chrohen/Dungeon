@@ -26,7 +26,8 @@ enum class EBattleResult : uint8
 {
 	None,
 	Victory,
-	Defeat
+	Defeat,
+	Retreat
 };
 
 UENUM(BlueprintType)
@@ -44,7 +45,13 @@ enum class EBattleActionResult : uint8
 	InvalidAbility,
 	OnCooldown,
 	InvalidTarget,
-	NoIntent
+	NoIntent,
+	InvalidPresence,
+	InvalidObject,
+	InvalidEvacuationZone,
+	InvalidEvacuationDirection,
+	LockedAbilitySlot,
+	InvalidUseOptions
 };
 
 // Стартовая позиция героя (//CURRENT-STAGE)

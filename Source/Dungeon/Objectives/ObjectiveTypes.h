@@ -1,0 +1,115 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "ObjectiveTypes.generated.h"
+
+UENUM(BlueprintType)
+enum class EScenarioType : uint8
+{
+	OpenPassage,
+	ProtectSource,
+	KillGuardian,
+	Clearance
+};
+
+UENUM(BlueprintType)
+enum class EObjectiveState : uint8
+{
+	Pending,
+	Active,
+	Completed,
+	Failed
+};
+
+UENUM(BlueprintType)
+enum class EObjectiveObjectType : uint8
+{
+	Seal,
+	Mechanism,
+	Source,
+	Cache
+};
+
+UENUM(BlueprintType)
+enum class EEvacuationDirection : uint8
+{
+	None,
+	Forward,
+	Entrance
+};
+
+UENUM(BlueprintType)
+enum class EFloorPhase : uint8
+{
+	Battle,
+	Result,
+	Transition
+};
+
+// Objects have neither a unit team nor a unit actor.
+USTRUCT(BlueprintType)
+struct DUNGEON_API FObjectiveObjectState
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 ObjectId = INDEX_NONE;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	EObjectiveObjectType Type = EObjectiveObjectType::Seal;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FIntPoint Position = FIntPoint::ZeroValue;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 Health = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 MaxHealth = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bActivated = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bOpened = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bDestroyed = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bDamageable = false;
+
+	bool IsDestructible() const { return Type == EObjectiveObjectType::Mechanism || Type == EObjectiveObjectType::Source; }
+};
+
+USTRUCT(BlueprintType)
+struct DUNGEON_API FScenarioState
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	EScenarioType Type = EScenarioType::OpenPassage;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FText MainObjective;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	EObjectiveState State = EObjectiveState::Pending;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<int32> SealIds;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 ProtectedObjectId = INDEX_NONE;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 GuardianUnitId = INDEX_NONE;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 SecondActivationRound = INDEX_NONE;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 TimerProgress = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bForwardExitOpen = false;
+};
+
+USTRUCT(BlueprintType)
+struct DUNGEON_API FEvacuationState
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FIntPoint> EntranceTiles;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FIntPoint> ExitTiles;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	EEvacuationDirection Direction = EEvacuationDirection::None;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FGuid> EvacuatedHeroIds;
+};
