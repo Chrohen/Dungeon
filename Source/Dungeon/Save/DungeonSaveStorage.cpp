@@ -158,7 +158,7 @@ namespace
 			Out.Error = TEXT("The checkpoint does not contain a Dungeon save game.");
 			return;
 		}
-		if (Out.Data->Sequence != Sequence || Out.Data->Version != UDungeonSaveGame::CurrentVersion)
+		if (Out.Data->Sequence != Sequence || !UDungeonSaveGame::IsSupportedVersion(Out.Data->Version))
 		{
 			Out.Error = TEXT("The checkpoint schema version or sequence does not match.");
 			Out.Data.Reset();

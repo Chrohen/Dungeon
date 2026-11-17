@@ -114,6 +114,8 @@ struct FBattleState
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	FScenarioState Scenario;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FCacheState Cache;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	FEvacuationState Evacuation;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	TArray<FWaveDefinition> Waves;

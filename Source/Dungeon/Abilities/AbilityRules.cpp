@@ -1,6 +1,7 @@
 #include "Abilities/AbilityRules.h"
 #include "Algo/Sort.h"
 #include "Grid/GridModel.h"
+#include "Objectives/ScenarioRules.h"
 
 namespace
 {
@@ -173,7 +174,7 @@ bool FAbilityRules::MakeCast(const FBattleSimState& S, int32 SourceId, const FRe
 {
 	// 1) источник жив, клетка внутри поля и в форме наведения
 	const FSimUnit* Source = S.FindUnit(SourceId);
-	if (Source == nullptr || !Source->bAlive
+	if (Source == nullptr || !Source->IsOnField()
 		|| !S.Grid.IsInside(SelectedTile)
 		|| !IsInTargetingShape(Source->Position, SelectedTile, A.Targeting))
 	{
@@ -212,7 +213,7 @@ bool FAbilityRules::MakeCast(const FBattleSimState& S, int32 SourceId, const FRe
 bool FAbilityRules::MakeIntentCast(const FBattleSimState& S, int32 SourceId, const FResolvedAbility& A, const FMonsterIntent& Intent, FAbilityCast& Out)
 {
 	const FSimUnit* Source = S.FindUnit(SourceId);
-	if (Source == nullptr || !Source->bAlive)
+	if (Source == nullptr || !Source->IsOnField())
 	{
 		return false;
 	}
@@ -357,19 +358,6 @@ namespace
 		return Event;
 	}
 
-	bool PassesFilter(ETargetFilter Filter, EUnitTeam SourceTeam, EUnitTeam Team)
-	{
-		switch (Filter)
-		{
-		case ETargetFilter::Enemies:
-			return Team != SourceTeam;
-		case ETargetFilter::Allies:
-			return Team == SourceTeam;
-		default:
-			return true;
-		}
-	}
-
 	// Живые юниты на клетках части области в момент вызова, по фильтру относительно команды источника.
 	// Источник - цель, только если задан bAffectsSource
 	void CollectTargets(const FBattleSimState& S, const FResolvedAbility& A, const FAbilityCast& Cast, const FAbilityEffect& Effect, TArray<int32>& OutIds)
@@ -386,7 +374,7 @@ namespace
 		for (const FIntPoint& Tile : Tiles)
 		{
 			const FSimUnit* Unit = S.FindUnitAt(Tile);
-			if (Unit == nullptr || !PassesFilter(Effect.Filter, Source->Team, Unit->Team))
+			if (Unit == nullptr || !FAbilityRules::PassesFilter(S, Cast.SourceId, FBattleTargetRef::Unit(Unit->UnitId), Effect))
 			{
 				continue;
 			}
@@ -406,6 +394,7 @@ namespace
 		{
 			FAbilityEvent Event = MakeEvent(EAbilityEventType::Damage, UnitId, Cast.SourceId, Lost, EffectIndex);
 			Event.bCollision = bCollision;
+			Event.From = Event.To = S.FindUnit(UnitId)->Position;
 			Out.Events.Add(Event);
 		}
 	}
@@ -471,6 +460,7 @@ namespace
 			int32 Moved = 0;
 			bool bCollided = false;
 			int32 OtherId = INDEX_NONE;
+			int32 BlockedObjectId = INDEX_NONE;
 			FIntPoint Blocked = Start;
 
 			for (int32 Index = 0; Index < Effect.PushDistance; ++Index)
@@ -479,6 +469,7 @@ namespace
 				if (!S.Grid.IsInside(Next) || !S.Grid.IsPassable(Next))
 				{
 					bCollided = true;
+					if (const FGridObjectOccupant* Object = S.Grid.GetObjectOccupant(Next)) { BlockedObjectId = Object->ObjectId; }
 				}
 				else if (const FGridOccupant* Occupant = S.Grid.GetOccupant(Next))
 				{
@@ -508,6 +499,7 @@ namespace
 			if (bCollided)
 			{
 				FAbilityEvent Event = MakeEvent(EAbilityEventType::Collision, Item.UnitId, OtherId, S.CollisionDamage, EffectIndex);
+				if (BlockedObjectId != INDEX_NONE) { Event.OtherTarget = FBattleTargetRef::Object(BlockedObjectId); }
 				Event.From = Position;
 				Event.To = Blocked;
 				Out.Events.Add(Event);
@@ -578,16 +570,50 @@ namespace
 				Out.Events.Add(Event);
 			}
 		}
+		for (FObjectiveObjectState& Object : S.Objects)
+		{
+			if (!Object.bDestroyed && Object.IsDestructible() && Object.Health <= 0)
+			{
+				FAbilityEvent Event = MakeEvent(EAbilityEventType::ObjectDestroyed, INDEX_NONE, Cast.SourceId, 0, EffectIndex);
+				Event.Target = FBattleTargetRef::Object(Object.ObjectId);
+				Event.From = Event.To = Object.Position;
+				S.DestroyObject(Object.ObjectId);
+				Out.Events.Add(Event);
+			}
+		}
 	}
 }
 
-void FAbilityRules::Simulate(FBattleSimState& S, const FResolvedAbility& A, const FAbilityCast& Cast, FAbilityOutcome& Out)
+bool FAbilityRules::PassesFilter(const FBattleSimState& S, int32 SourceId, FBattleTargetRef Target, const FAbilityEffect& Effect)
 {
+	const FSimUnit* Source = S.FindUnit(SourceId);
+	// The source may die during an earlier effect; the remaining effects still resolve.
+	if (Source == nullptr) { return false; }
+	if (Target.Kind == EBattleTargetKind::Object)
+	{
+		const FObjectiveObjectState* Object = S.FindObject(Target.Id);
+		return Effect.Type == EAbilityEffectType::Damage && Effect.Filter == ETargetFilter::UnitsAndDestructibleObjects
+			&& Object != nullptr && !Object->bDestroyed && Object->IsDestructible() && Object->bDamageable && Object->Health > 0;
+	}
+	const FSimUnit* Unit = S.FindUnit(Target.Id);
+	if (Unit == nullptr || !Unit->IsOnField()) { return false; }
+	switch (Effect.Filter)
+	{
+	case ETargetFilter::Enemies: return Unit->Team != Source->Team;
+	case ETargetFilter::Allies: return Unit->Team == Source->Team;
+	case ETargetFilter::AllUnits:
+	case ETargetFilter::UnitsAndDestructibleObjects: return true;
+	}
+	return false;
+}
+
+void FAbilityRules::Simulate(FBattleSimState& S, const FResolvedAbility& A, const FAbilityCast& Cast, FAbilityOutcome& Out, bool bForecastIntents)
+{
+	Out = FAbilityOutcome();
 	Out.Cast = Cast;
-	Out.Events.Reset();
 
 	const FSimUnit* Source = S.FindUnit(Cast.SourceId);
-	if (Source == nullptr || !Source->bAlive)
+	if (Source == nullptr || !Source->IsOnField())
 	{
 		return;
 	}
@@ -603,6 +629,25 @@ void FAbilityRules::Simulate(FBattleSimState& S, const FResolvedAbility& A, cons
 			for (int32 UnitId : TargetIds)
 			{
 				ApplyDamageEffect(S, Cast, EffectIndex, UnitId, Effect.Amount, false, Out);
+			}
+			{
+				TArray<FIntPoint> Tiles;
+				Cast.Area.GetTiles(Effect.AreaPart, Tiles);
+				for (FIntPoint Tile : Tiles)
+				{
+					const FObjectiveObjectState* Object = S.FindObjectAt(Tile);
+					if (Object == nullptr || !PassesFilter(S, Cast.SourceId, FBattleTargetRef::Object(Object->ObjectId), Effect)) { continue; }
+					const int32 Id = Object->ObjectId;
+					int32 Lost = 0;
+					S.ApplyDamage(FBattleTargetRef::Object(Id), Effect.Amount, Lost);
+					if (Lost > 0)
+					{
+						FAbilityEvent Event = MakeEvent(EAbilityEventType::Damage, INDEX_NONE, Cast.SourceId, Lost, EffectIndex);
+						Event.Target = FBattleTargetRef::Object(Id);
+						Event.From = Event.To = Tile;
+						Out.Events.Add(Event);
+					}
+				}
 			}
 			break;
 		case EAbilityEffectType::Heal:
@@ -631,19 +676,67 @@ void FAbilityRules::Simulate(FBattleSimState& S, const FResolvedAbility& A, cons
 		}
 		ResolveDeaths(S, Cast, EffectIndex, Out);
 	}
+
+	FScenarioRules::AfterAbility(S, Out);
+	if (bForecastIntents)
+	{
+		for (const FSimUnit& Unit : S.Units)
+		{
+			// Dead units retain their announced intent metadata so a forecast can remove it.
+			if (!Unit.Intent.bActive && !Out.IsKilled(Unit.UnitId)) { continue; }
+			if (Unit.Team != EUnitTeam::Monster) { continue; }
+			FAbilityIntentPreview Forecast;
+			Forecast.UnitId = Unit.UnitId;
+			Forecast.Order = Unit.Intent.Order;
+			if (Unit.IsOnField() && Unit.Intent.bActive && Unit.Abilities.IsValidIndex(Unit.Intent.AbilityIndex))
+			{
+				const FResolvedAbility& Ability = Unit.Abilities[Unit.Intent.AbilityIndex].Ability;
+				Forecast.bActive = MakeIntentCast(S, Unit.UnitId, Ability, Unit.Intent, Forecast.Cast);
+				if (Forecast.bActive)
+				{
+					FBattleSimState IntentState = S;
+					FAbilityOutcome IntentOutcome;
+					Simulate(IntentState, Ability, Forecast.Cast, IntentOutcome, false);
+					Forecast.Events = MoveTemp(IntentOutcome.Events);
+					Forecast.bScenarioChanged = IntentOutcome.bScenarioChanged;
+					Forecast.ScenarioAfter = IntentOutcome.ScenarioAfter;
+					for (FIntPoint Tile : Forecast.Cast.Area.GetAllTiles()) { Forecast.TileDamage.Add(Tile, GetAreaDamage(Ability, Forecast.Cast.Area, Tile)); }
+					for (const FAbilityEffect& Effect : Ability.Effects)
+					{
+						if (Effect.Type != EAbilityEffectType::Push || Effect.PushDistance <= 0) { continue; }
+						if (Effect.PushDirection == EPushDirection::AbilityDirection)
+						{
+							if (Forecast.Cast.Direction != EGridDirection::None) { Forecast.PushDirections.Add(Forecast.Cast.TargetPoint, Forecast.Cast.Direction); }
+							continue;
+						}
+						TArray<FIntPoint> Tiles;
+						Forecast.Cast.Area.GetTiles(Effect.AreaPart, Tiles);
+						for (FIntPoint Tile : Tiles)
+						{
+							if (S.FindUnitAt(Tile) == nullptr) { continue; }
+							const FIntPoint Step = GetPushStep(Effect.PushDirection, Forecast.Cast.SourcePosition, Forecast.Cast.TargetPoint, Tile);
+							if (Step != FIntPoint::ZeroValue) { Forecast.PushDirections.Add(Tile, GetDirection(Tile, Tile + Step)); }
+						}
+					}
+				}
+			}
+			Out.IntentPreviews.Add(MoveTemp(Forecast));
+		}
+		Out.IntentPreviews.StableSort([](const FAbilityIntentPreview& L, const FAbilityIntentPreview& R) { return L.Order < R.Order; });
+	}
 }
 
-bool FAbilityRules::Preview(const FBattleSimState& S, const FResolvedAbility& A, const FAbilityCast& Cast, FAbilityOutcome& Out)
+bool FAbilityRules::Preview(const FBattleSimState& S, const FResolvedAbility& A, const FAbilityCast& Cast, FAbilityOutcome& Out, bool bForecastIntents)
 {
 	Out = FAbilityOutcome();
 	Out.Cast = Cast;
 	const FSimUnit* Source = S.FindUnit(Cast.SourceId);
-	if (Source == nullptr || !Source->bAlive)
+	if (Source == nullptr || !Source->IsOnField())
 	{
 		return false;
 	}
 
 	FBattleSimState Copy = S;
-	Simulate(Copy, A, Cast, Out);
+	Simulate(Copy, A, Cast, Out, bForecastIntents);
 	return true;
 }

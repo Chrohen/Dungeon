@@ -33,6 +33,8 @@ FScenarioState UScenarioDefinition::MakeInitialState() const
 	State.MainObjective = MainObjective;
 	State.SealIds = SealIds;
 	State.ProtectedObjectId = ProtectedObjectId;
+	State.PassageIntentPhases = PassageIntentPhases;
+	State.ProtectionIntentPhases = ProtectionIntentPhases;
 	return State;
 }
 

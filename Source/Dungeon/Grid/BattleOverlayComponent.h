@@ -24,6 +24,9 @@ struct FOverlayTileLabel
 	FVector Location = FVector::ZeroVector;
 	int32 Value = 0;
 	bool bCollision = false;
+	FBattleTargetRef Target;
+	bool bDestroyed = false;
+	bool bObjectiveFailed = false;
 };
 
 // Намерения монстров и предпросмотр способности героя на поле (GDD: «Намерение монстров», «Прицеливание героя»).
@@ -77,6 +80,9 @@ public:
 
 	// Предпросмотр, показанный на делениях юнита (фокус или способность). false, если его нет
 	bool GetShownPreview(ADungeonUnit* Unit, int32& OutLostPips, bool& bOutWillDie) const;
+	bool GetShownObjectPreview(int32 ObjectId, int32& OutLostHP, bool& bOutDestroyed) const;
+	bool WillFailObjective() const { return bAbilityPreviewShown ? bAbilityObjectiveFailure : bFocusObjectiveFailure; }
+	const TArray<FIntentView>& GetShownIntents() const { return Views; }
 
 	// WBP_TileLabel: число урона или значок удара с числом на клетке. Без класса подписи пропускаются
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Overlay")
@@ -179,6 +185,14 @@ private:
 
 	// Юниты с уроном или гибелью в Outcome и их предпросмотр
 	void CollectPreviews(const FAbilityOutcome& Outcome, FPreviewMap& Out) const;
+	struct FObjectPreview
+	{
+		int32 LostHP = 0;
+		bool bDestroyed = false;
+		FIntPoint Tile = FIntPoint::ZeroValue;
+	};
+	void CollectObjectPreviews(const FAbilityOutcome& Outcome, TMap<int32, FObjectPreview>& Out) const;
+	void ApplyIntentForecast();
 
 	// Приводит деления юнитов к сумме предпросмотров: предпросмотр способности важнее фокуса
 	void RefreshHealthPreviews();
@@ -210,6 +224,14 @@ private:
 
 	// Показанные намерения и фокус
 	TArray<FIntentView> Views;
+	TArray<FIntentView> LiveViews;
+	TArray<FAbilityIntentPreview> PredictedIntents;
+	TMap<int32, FObjectPreview> FocusObjectPreviews;
+	TMap<int32, FObjectPreview> AbilityObjectPreviews;
+	bool bAbilityObjectiveFailure = false;
+	bool bFocusObjectiveFailure = false;
+	int32 AbilityFailedObjectId = INDEX_NONE;
+	int32 FocusFailedObjectId = INDEX_NONE;
 	TWeakObjectPtr<AMonsterUnit> FocusMonster;
 	TOptional<FIntPoint> FocusTile;
 	TSet<TWeakObjectPtr<AMonsterUnit>> OutlinedMonsters;

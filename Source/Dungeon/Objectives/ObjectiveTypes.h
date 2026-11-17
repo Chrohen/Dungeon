@@ -96,6 +96,13 @@ struct DUNGEON_API FScenarioState
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	int32 TimerProgress = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 PassageIntentPhases = 2;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 ProtectionIntentPhases = 5;
+	// Last fully resolved round; prevents duplicate progress after load or repeated callbacks.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 LastResolvedRound = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	bool bForwardExitOpen = false;
 };
 
@@ -112,4 +119,36 @@ struct DUNGEON_API FEvacuationState
 	EEvacuationDirection Direction = EEvacuationDirection::None;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	TArray<FGuid> EvacuatedHeroIds;
+};
+
+USTRUCT(BlueprintType)
+struct FCacheGenerationConfig
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ClampMin = "0", ClampMax = "1"))
+	float Chance = 0.1f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bForcePlacement = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FIntPoint ForcedPosition = FIntPoint::ZeroValue;
+};
+
+USTRUCT(BlueprintType)
+struct FCacheState
+{
+	GENERATED_BODY()
+	// True also when the roll failed or there was no candidate. Never roll again on load.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bGenerationResolved = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bExists = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 ObjectId = INDEX_NONE;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FIntPoint Position = FIntPoint::ZeroValue;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bOpened = false;
+	// Stable transaction key. Opened means eligible; no currency is credited here.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FGuid RewardId;
 };

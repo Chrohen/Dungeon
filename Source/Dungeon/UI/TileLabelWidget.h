@@ -21,6 +21,8 @@ public:
 	// Значок удара и число урона столкновения
 	void ShowCollision(int32 Damage);
 
+	void ShowObjectDamage(int32 Damage, bool bDestroyed, bool bObjectiveFailed);
+
 	// Цвет числа урона (GDD: красное, цвета временные)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tile Label")
 	FLinearColor DamageColor = FLinearColor(0.9f, 0.1f, 0.1f);

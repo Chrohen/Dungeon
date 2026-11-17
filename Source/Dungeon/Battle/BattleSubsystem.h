@@ -6,6 +6,7 @@
 #include "Abilities/BattleSimState.h"
 #include "AI/MonsterAITypes.h"
 #include "Battle/BattleTypes.h"
+#include "Battle/BattleState.h"
 #include "BattleSubsystem.generated.h"
 
 class ADungeonGridActor;
@@ -18,6 +19,7 @@ class UBattleRulesConfig;
 class UBattlefieldConfig;
 class UUnitDefinition;
 class UDungeonSaveGame;
+class UFloorDefinition;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogDungeonBattle, Log, All);
 
@@ -32,6 +34,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnBattleUnitDied, ADungeonUnit*, U
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnBattleAbilityUsed, ADungeonUnit*, Source, int32, AbilityIndex, FIntPoint, TargetPoint);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnBattleIntentsChanged);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBattleEnded, EBattleResult, Result);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBattleObjectChanged, int32, ObjectId);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnBattleScenarioChanged);
 
 // Центр логики боя. Создаётся только в игровых мирах (Game и PIE)
 UCLASS()
@@ -45,6 +49,19 @@ public:
 	// Сбрасывает состояние, создаёт фазы, вызывает OnBattleStarted и запускает Preparation.
 	// При повторном вызове уничтожает юнитов прошлого боя и освобождает их клетки
 	void StartBattle(UBattlefieldConfig* InConfig, ADungeonGridActor* InGrid);
+	bool StartFloor(UFloorDefinition* InFloor, ADungeonGridActor* InGrid, FString& Error);
+
+	// One-time setup for this battle; copies state and places intact objects atomically.
+	bool InitializeObjectives(const TArray<FObjectiveObjectState>& InObjects, const FScenarioState& InScenario);
+	const TArray<FObjectiveObjectState>& GetObjects() const { return Objects; }
+	const FObjectiveObjectState* FindObjectById(int32 ObjectId) const;
+	const FScenarioState& GetScenario() const { return Scenario; }
+	bool SetObjectDamageable(int32 ObjectId, bool bDamageable);
+	const FCacheState& GetCacheState() const { return Cache; }
+	const FGuid& GetFloorInstanceId() const { return FloorInstanceId; }
+	const TArray<FPendingSpawn>& GetPendingSpawns() const { return PendingSpawns; }
+	const TMap<FIntPoint, int32>& GetSpawnReservations() const { return SpawnReservations; }
+	EBattleActionResult CanInteract(const ADungeonUnit* Hero, int32 ObjectId) const;
 
 	// Enable disk writes for this world. Test worlds do not save by default.
 	void ConfigureAutoSave(const FString& SlotName, bool bEnabled);
@@ -75,8 +92,8 @@ public:
 	// (None, Finished), ничего не делает
 	void AdvancePhase();
 
-	// Проверка конца боя: нет живых героев - Defeat (проверяется первым), нет живых монстров и
-	// CurrentWave >= TotalWaves - Victory. В фазах None и Finished ничего не меняет.
+	// Нет живых героев - Defeat. Только legacy без сценария автоматически завершается зачисткой.
+	// В сценарии выполнение задачи открывает выход; герои ещё должны эвакуироваться.
 	// Возвращает true, если бой завершён или завершается. Вызывает TryExecute после каждого успешного действия
 	bool CheckBattleEnd();
 
@@ -179,6 +196,13 @@ public:
 	UPROPERTY(BlueprintAssignable)
 	FOnBattleEnded OnBattleEnded;
 
+	UPROPERTY(BlueprintAssignable)
+	FOnBattleObjectChanged OnObjectChanged;
+	UPROPERTY(BlueprintAssignable)
+	FOnBattleObjectChanged OnObjectDestroyed;
+	UPROPERTY(BlueprintAssignable)
+	FOnBattleScenarioChanged OnScenarioChanged;
+
 private:
 	void ResetBattleState(UBattlefieldConfig* InConfig, ADungeonGridActor* InGrid);
 	void AutoSaveCheckpoint();
@@ -199,6 +223,7 @@ private:
 	friend class UMoveAction;
 	friend class UUseAbilityAction;
 	friend class UResolveIntentAction;
+	friend class UInteractAction;
 
 	// Цикл переходов без рекурсии: SetPhase(Next), затем, пока стоит bTransitionPending или bFinishPending,
 	// переходит к следующей фазе или завершает бой
@@ -215,6 +240,12 @@ private:
 	// MonsterSpawnArea через Random, затем SpawnUnit. Без свободной клетки монстр не появляется
 	// (предупреждение в лог). Счётчик волн не меняет
 	void SpawnWave();
+	void PrepareScheduledSpawns(int32 Round);
+	bool ResolveScheduledSpawns();
+	bool HasNoFutureSpawns() const;
+	void CompleteScenarioIntentPhase();
+	void RefreshScenario();
+	void InteractInternal(ADungeonUnit* Hero, int32 ObjectId);
 
 	// Применяет события результата к бою по порядку (Damage, Heal, Push, SourceMove, Death)
 	void ApplyOutcome(const FAbilityOutcome& Outcome);
@@ -246,6 +277,26 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<ADungeonUnit>> Units;
+
+	UPROPERTY()
+	TArray<FObjectiveObjectState> Objects;
+	UPROPERTY()
+	FScenarioState Scenario;
+	bool bObjectivesInitialized = false;
+	UPROPERTY()
+	TObjectPtr<UFloorDefinition> Floor;
+	UPROPERTY()
+	FCacheState Cache;
+	UPROPERTY()
+	FEvacuationState Evacuation;
+	UPROPERTY()
+	FGuid FloorInstanceId;
+	UPROPERTY()
+	TArray<FPendingSpawn> PendingSpawns;
+	UPROPERTY()
+	TMap<FIntPoint, int32> SpawnReservations;
+	int32 NextWaveIndex = 0;
+	int32 NextSpawnOrder = 0;
 
 	UPROPERTY()
 	TMap<EBattlePhase, TObjectPtr<UBattlePhase>> Phases;

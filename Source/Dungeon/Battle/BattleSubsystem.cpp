@@ -72,6 +72,20 @@ void UBattleSubsystem::ResetBattleState(UBattlefieldConfig* InConfig, ADungeonGr
 		}
 	}
 	Units.Reset();
+	if (Grid != nullptr)
+	{
+		for (const FObjectiveObjectState& Object : Objects) { Grid->GetMutableModel().RemoveObject(Object.Position); }
+	}
+	Objects.Reset();
+	Scenario = FScenarioState();
+	Floor = nullptr;
+	Cache = FCacheState();
+	Evacuation = FEvacuationState();
+	FloorInstanceId.Invalidate();
+	PendingSpawns.Reset();
+	SpawnReservations.Reset();
+	NextWaveIndex = NextSpawnOrder = 0;
+	bObjectivesInitialized = false;
 	Phases.Reset();
 	IntentViews.Reset();
 
@@ -259,11 +273,12 @@ bool UBattleSubsystem::CheckBattleEnd()
 		FinishBattle(EBattleResult::Defeat);
 		return true;
 	}
-	if (GetLivingMonsters().IsEmpty() && CurrentWave >= TotalWaves)
+	if (!bObjectivesInitialized && GetLivingMonsters().IsEmpty() && CurrentWave >= TotalWaves)
 	{
 		FinishBattle(EBattleResult::Victory);
 		return true;
 	}
+	RefreshScenario();
 	return false;
 }
 
@@ -417,7 +432,8 @@ FBattleSimState UBattleSubsystem::MakeSimState() const
 	}
 	for (const ADungeonUnit* Unit : Units)
 	{
-		if (Unit == nullptr || !Unit->IsAlive())
+		const FGridOccupant* Occupant = Unit != nullptr ? State.Grid.GetOccupant(Unit->GridPosition) : nullptr;
+		if (Unit == nullptr || !Unit->IsAlive() || Occupant == nullptr || Occupant->UnitId != Unit->UnitId)
 		{
 			continue;
 		}
@@ -428,8 +444,16 @@ FBattleSimState UBattleSubsystem::MakeSimState() const
 		SimUnit.Health = Unit->GetHealth();
 		SimUnit.MaxHealth = Unit->GetMaxHealth();
 		SimUnit.bAlive = true;
+		SimUnit.Abilities = Unit->GetAbilities();
+		if (const AMonsterUnit* Monster = Cast<AMonsterUnit>(Unit)) { SimUnit.Intent = Monster->Intent; }
 		State.Units.Add(SimUnit);
 	}
+	for (const FObjectiveObjectState& Object : Objects)
+	{
+		if (!Object.bDestroyed) { State.Objects.Add(Object); }
+	}
+	State.Scenario = Scenario;
+	State.bNoFutureSpawns = HasNoFutureSpawns();
 	State.CollisionDamage = GetRules().CollisionDamage;
 	return State;
 }
@@ -498,7 +522,28 @@ void UBattleSubsystem::ApplyOutcome(const FAbilityOutcome& Outcome)
 {
 	for (const FAbilityEvent& Event : Outcome.Events)
 	{
-		ADungeonUnit* Unit = FindUnitById(Event.UnitId);
+		const FBattleTargetRef Target = Event.GetTarget();
+		if (Target.Kind == EBattleTargetKind::Object)
+		{
+			FObjectiveObjectState* Object = Objects.FindByPredicate([Target](const FObjectiveObjectState& Entry) { return Entry.ObjectId == Target.Id; });
+			if (Object == nullptr || Object->bDestroyed) { continue; }
+			if (Event.Type == EAbilityEventType::Damage)
+			{
+				Object->Health = FMath::Max(0, Object->Health - Event.Amount);
+				OnObjectChanged.Broadcast(Target.Id);
+			}
+			else if (Event.Type == EAbilityEventType::ObjectDestroyed)
+			{
+				Object->Health = 0;
+				Object->bDestroyed = true;
+				Object->bDamageable = false;
+				if (Grid != nullptr) { Grid->GetMutableModel().RemoveObject(Object->Position); }
+				OnObjectDestroyed.Broadcast(Target.Id);
+				OnObjectChanged.Broadcast(Target.Id);
+			}
+			continue;
+		}
+		ADungeonUnit* Unit = FindUnitById(Target.Id);
 		if (Unit == nullptr)
 		{
 			UE_LOG(LogDungeonBattle, Error, TEXT("ApplyOutcome: no unit with UnitId %d, the event is skipped."), Event.UnitId);
@@ -533,9 +578,14 @@ void UBattleSubsystem::ApplyOutcome(const FAbilityOutcome& Outcome)
 			// Изменений нет: событие нужно предпросмотру
 			break;
 		case EAbilityEventType::Death:
-			KillUnit(Unit, FindUnitById(Event.OtherUnitId));
+			KillUnit(Unit, Event.GetOtherTarget().Kind == EBattleTargetKind::Unit ? FindUnitById(Event.GetOtherTarget().Id) : nullptr);
 			break;
 		}
+	}
+	if (Outcome.bScenarioChanged)
+	{
+		Scenario = Outcome.ScenarioAfter;
+		OnScenarioChanged.Broadcast();
 	}
 }
 
@@ -685,7 +735,7 @@ void UBattleSubsystem::RebuildIntentViews()
 		}
 
 		// Каждое намерение считается отдельно, без учёта других намерений
-		FAbilityRules::Preview(Sim, Ability, IntentCast, View.Preview);
+		FAbilityRules::Preview(Sim, Ability, IntentCast, View.Preview, false);
 		IntentViews.Add(View);
 	}
 

@@ -68,7 +68,8 @@ void UBattleOverlayComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 void UBattleOverlayComponent::ShowIntents(const TArray<FIntentView>& InViews)
 {
 	EnsureSubcomponents();
-	Views = InViews;
+	LiveViews = InViews;
+	ApplyIntentForecast();
 
 	RebuildThreat();
 	RebuildIntentArrows();
@@ -97,6 +98,7 @@ void UBattleOverlayComponent::SetFocus(AMonsterUnit* Monster, TOptional<FIntPoin
 	FocusTile = NewTile;
 	RebuildThreat();
 	RebuildFocus();
+	RefreshLabels();
 }
 
 void UBattleOverlayComponent::ShowAbilityPreview(const FAbilityOutcome& Outcome, bool bProjectile)
@@ -104,6 +106,16 @@ void UBattleOverlayComponent::ShowAbilityPreview(const FAbilityOutcome& Outcome,
 	EnsureSubcomponents();
 	ResetAbilityPreviewState();
 	bAbilityPreviewShown = true;
+	PredictedIntents = Outcome.IntentPreviews;
+	ApplyIntentForecast();
+	RebuildThreat();
+	RebuildIntentArrows();
+	RebuildIntentLabels();
+	RebuildOrderNumbers();
+	RebuildFocus();
+	CollectObjectPreviews(Outcome, AbilityObjectPreviews);
+	bAbilityObjectiveFailure = Outcome.WillFailObjective();
+	AbilityFailedObjectId = bAbilityObjectiveFailure ? Outcome.ScenarioAfter.ProtectedObjectId : INDEX_NONE;
 
 	if (UGridHighlightComponent* Highlight = GetHighlight())
 	{
@@ -174,6 +186,12 @@ void UBattleOverlayComponent::ClearAbilityPreview()
 		Highlight->ClearLayer(EGridHighlightLayer::AreaEdge);
 	}
 	ResetAbilityPreviewState();
+	ApplyIntentForecast();
+	RebuildThreat();
+	RebuildIntentArrows();
+	RebuildIntentLabels();
+	RebuildOrderNumbers();
+	RebuildFocus();
 	RefreshHealthPreviews();
 	RefreshLabels();
 }
@@ -207,6 +225,64 @@ bool UBattleOverlayComponent::GetShownPreview(ADungeonUnit* Unit, int32& OutLost
 	OutLostPips = Preview->LostPips;
 	bOutWillDie = Preview->bWillDie;
 	return true;
+}
+
+bool UBattleOverlayComponent::GetShownObjectPreview(int32 ObjectId, int32& OutLostHP, bool& bOutDestroyed) const
+{
+	const FObjectPreview* Preview = AbilityObjectPreviews.Find(ObjectId);
+	if (Preview == nullptr) { Preview = FocusObjectPreviews.Find(ObjectId); }
+	if (Preview == nullptr) { return false; }
+	OutLostHP = Preview->LostHP;
+	bOutDestroyed = Preview->bDestroyed;
+	return true;
+}
+
+void UBattleOverlayComponent::CollectObjectPreviews(const FAbilityOutcome& Outcome, TMap<int32, FObjectPreview>& Out) const
+{
+	for (const FAbilityEvent& Event : Outcome.Events)
+	{
+		const FBattleTargetRef Target = Event.GetTarget();
+		if (Target.Kind != EBattleTargetKind::Object || (Event.Type != EAbilityEventType::Damage && Event.Type != EAbilityEventType::ObjectDestroyed)) { continue; }
+		FObjectPreview& Preview = Out.FindOrAdd(Target.Id);
+		Preview.Tile = Event.To;
+		Preview.LostHP += Event.Type == EAbilityEventType::Damage ? Event.Amount : 0;
+		Preview.bDestroyed |= Event.Type == EAbilityEventType::ObjectDestroyed;
+	}
+}
+
+void UBattleOverlayComponent::ApplyIntentForecast()
+{
+	Views = LiveViews;
+	if (!bAbilityPreviewShown) { return; }
+	Views.RemoveAll([this](FIntentView& View)
+	{
+		const AMonsterUnit* Monster = View.Monster.Get();
+		const FAbilityIntentPreview* Forecast = PredictedIntents.FindByPredicate([Monster](const FAbilityIntentPreview& Entry) { return Monster != nullptr && Entry.UnitId == Monster->UnitId; });
+		if (Forecast == nullptr) { return false; }
+		if (!Forecast->bActive) { return true; }
+		View.Cast = Forecast->Cast;
+		View.Preview.Cast = Forecast->Cast;
+		View.Preview.Events = Forecast->Events;
+		View.Preview.bScenarioChanged = Forecast->bScenarioChanged;
+		View.Preview.ScenarioAfter = Forecast->ScenarioAfter;
+		View.TileDamage.Reset();
+		View.PushMarks.Reset();
+		for (const auto& Pair : Forecast->TileDamage)
+		{
+			FIntentTileDamage Damage;
+			Damage.Tile = Pair.Key;
+			Damage.Damage = Pair.Value;
+			View.TileDamage.Add(Damage);
+		}
+		for (const auto& Pair : Forecast->PushDirections)
+		{
+			FIntentPushMark Mark;
+			Mark.Tile = Pair.Key;
+			Mark.Direction = Pair.Value;
+			View.PushMarks.Add(Mark);
+		}
+		return false;
+	});
 }
 
 void UBattleOverlayComponent::EnsureSubcomponents()
@@ -531,9 +607,15 @@ void UBattleOverlayComponent::RebuildFocus()
 
 	// Предпросмотр урона от намерения монстра в фокусе
 	FocusPreviews.Reset();
+	FocusObjectPreviews.Reset();
+	bFocusObjectiveFailure = false;
+	FocusFailedObjectId = INDEX_NONE;
 	if (const FIntentView* Focused = FindView(FocusMonster.Get()))
 	{
 		CollectPreviews(Focused->Preview, FocusPreviews);
+		CollectObjectPreviews(Focused->Preview, FocusObjectPreviews);
+		bFocusObjectiveFailure = Focused->Preview.WillFailObjective();
+		FocusFailedObjectId = bFocusObjectiveFailure ? Focused->Preview.ScenarioAfter.ProtectedObjectId : INDEX_NONE;
 	}
 	RefreshHealthPreviews();
 }
@@ -564,7 +646,7 @@ void UBattleOverlayComponent::CollectPreviews(const FAbilityOutcome& Outcome, FP
 	{
 		if (Event.Type == EAbilityEventType::Damage || Event.Type == EAbilityEventType::Death)
 		{
-			UnitIds.AddUnique(Event.UnitId);
+			if (Event.GetTarget().Kind == EBattleTargetKind::Unit) { UnitIds.AddUnique(Event.GetTarget().Id); }
 		}
 	}
 	for (const int32 UnitId : UnitIds)
@@ -630,6 +712,10 @@ void UBattleOverlayComponent::ResetAbilityPreviewState()
 	}
 	PreviewLabels.Reset();
 	AbilityPreviews.Reset();
+	AbilityObjectPreviews.Reset();
+	PredictedIntents.Reset();
+	bAbilityObjectiveFailure = false;
+	AbilityFailedObjectId = INDEX_NONE;
 	HideSilhouette();
 }
 
@@ -643,7 +729,7 @@ void UBattleOverlayComponent::ShowSilhouette(const FAbilityEvent& Event)
 	{
 		return;
 	}
-	const ADungeonUnit* Source = Battle->FindUnitById(Event.UnitId);
+	const ADungeonUnit* Source = Event.GetTarget().Kind == EBattleTargetKind::Unit ? Battle->FindUnitById(Event.GetTarget().Id) : nullptr;
 	USkeletalMesh* SourceMesh = Source != nullptr && Source->Mesh != nullptr ? Source->Mesh->GetSkeletalMeshAsset() : nullptr;
 	if (SourceMesh == nullptr)
 	{
@@ -674,6 +760,25 @@ void UBattleOverlayComponent::RefreshLabels()
 {
 	Labels = IntentLabels;
 	Labels.Append(PreviewLabels);
+	TMap<int32, FObjectPreview> ObjectPreviews = FocusObjectPreviews;
+	for (const auto& Pair : AbilityObjectPreviews) { ObjectPreviews.Add(Pair.Key, Pair.Value); }
+	if (const ADungeonGridActor* Grid = GetGrid())
+	{
+		TArray<int32> Ids;
+		ObjectPreviews.GetKeys(Ids);
+		Ids.Sort();
+		for (int32 Id : Ids)
+		{
+			const FObjectPreview& Preview = ObjectPreviews[Id];
+			FOverlayTileLabel Label;
+			Label.Location = Grid->GridToWorld(Preview.Tile) + FVector(0, 0, LabelHeight);
+			Label.Value = Preview.LostHP;
+			Label.Target = FBattleTargetRef::Object(Id);
+			Label.bDestroyed = Preview.bDestroyed;
+			Label.bObjectiveFailed = WillFailObjective() && Id == (bAbilityPreviewShown ? AbilityFailedObjectId : FocusFailedObjectId);
+			Labels.Add(Label);
+		}
+	}
 
 	// Без класса виджета подписи пропускаются
 	if (TileLabelClass == nullptr)
@@ -707,6 +812,10 @@ void UBattleOverlayComponent::RefreshLabels()
 			if (Label.bCollision)
 			{
 				Widget->ShowCollision(Label.Value);
+			}
+			else if (Label.Target.IsValid() && Label.Target.Kind == EBattleTargetKind::Object)
+			{
+				Widget->ShowObjectDamage(Label.Value, Label.bDestroyed, Label.bObjectiveFailed);
 			}
 			else
 			{

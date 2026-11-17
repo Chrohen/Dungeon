@@ -165,9 +165,9 @@ namespace
 		Variant.bSafe = !Context.DangerTiles.Contains(Variant.MoveTile);
 		for (const FAbilityEvent& Event : Variant.Outcome.Events)
 		{
-			if (Event.Type == EAbilityEventType::Damage)
+			if (Event.Type == EAbilityEventType::Damage && Event.GetTarget().Kind == EBattleTargetKind::Unit)
 			{
-				const FSimUnit* Victim = Local.FindUnit(Event.UnitId);
+				const FSimUnit* Victim = Local.FindUnit(Event.GetTarget().Id);
 				if (Victim != nullptr && Victim->Team == EUnitTeam::Monster)
 				{
 					Variant.bSafe = false;
@@ -246,7 +246,7 @@ FAIVariant FMonsterAI::ChooseVariant(const FBattleSimState& S, int32 MonsterId, 
 
 				FAbilityCast Cast;
 				if (!FAbilityRules::MakeCast(Local, MonsterId, State.Ability, Target, Cast)
-					|| !FAbilityRules::Preview(Local, State.Ability, Cast, Variant.Outcome))
+					|| !FAbilityRules::Preview(Local, State.Ability, Cast, Variant.Outcome, false))
 				{
 					continue;
 				}

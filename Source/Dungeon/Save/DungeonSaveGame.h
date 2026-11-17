@@ -6,10 +6,12 @@
 #include "Abilities/AbilityTypes.h"
 #include "AI/MonsterAITypes.h"
 #include "Battle/BattleTypes.h"
+#include "Battle/BattleState.h"
 #include "DungeonSaveGame.generated.h"
 
 class UBattlefieldConfig;
 class UUnitDefinition;
+class UFloorDefinition;
 
 USTRUCT()
 struct FDungeonUnitSaveState
@@ -63,7 +65,8 @@ class DUNGEON_API UDungeonSaveGame : public USaveGame
 	GENERATED_BODY()
 
 public:
-	static constexpr int32 CurrentVersion = 1;
+	static constexpr int32 CurrentVersion = 2;
+	static bool IsSupportedVersion(int32 Value) { return Value == 1 || Value == CurrentVersion; }
 
 	UPROPERTY(SaveGame)
 	int32 Version = CurrentVersion;
@@ -101,4 +104,26 @@ public:
 
 	UPROPERTY(SaveGame)
 	TArray<FDungeonUnitSaveState> Units;
+	UPROPERTY(SaveGame)
+	bool bHasObjectives = false;
+	UPROPERTY(SaveGame)
+	TSoftObjectPtr<UFloorDefinition> Floor;
+	UPROPERTY(SaveGame)
+	FGuid FloorInstanceId;
+	UPROPERTY(SaveGame)
+	TArray<FObjectiveObjectState> Objects;
+	UPROPERTY(SaveGame)
+	FScenarioState Scenario;
+	UPROPERTY(SaveGame)
+	FCacheState Cache;
+	UPROPERTY(SaveGame)
+	FEvacuationState Evacuation;
+	UPROPERTY(SaveGame)
+	int32 NextWaveIndex = 0;
+	UPROPERTY(SaveGame)
+	int32 NextSpawnOrder = 0;
+	UPROPERTY(SaveGame)
+	TArray<FPendingSpawn> PendingSpawns;
+	UPROPERTY(SaveGame)
+	TMap<FIntPoint, int32> SpawnReservations;
 };

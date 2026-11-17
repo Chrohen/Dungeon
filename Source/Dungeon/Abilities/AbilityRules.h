@@ -45,6 +45,9 @@ public:
 	// Требование к точке цели. Источник - союзник самому себе
 	static bool CheckRequirement(const FBattleSimState& S, int32 SourceId, FIntPoint Tile, ETargetRequirement R);
 
+	// Shared effect filter. Objects are damage-only recipients and never have a team.
+	static bool PassesFilter(const FBattleSimState& S, int32 SourceId, FBattleTargetRef Target, const FAbilityEffect& Effect);
+
 	// Полная проверка наведения и построение применения. Out меняется только при успехе
 	static bool MakeCast(const FBattleSimState& S, int32 SourceId, const FResolvedAbility& A, FIntPoint SelectedTile, FAbilityCast& Out);
 
@@ -61,8 +64,8 @@ public:
 	// Применяет эффекты к снимку по порядку и записывает события в Out (Out.Cast = Cast).
 	// Цели каждого эффекта собираются заново; после каждого эффекта погибают юниты со здоровьем 0.
 	// Область не перестраивается, даже если источник переместился. Эффекты состояний пропускаются
-	static void Simulate(FBattleSimState& S, const FResolvedAbility& A, const FAbilityCast& Cast, FAbilityOutcome& Out);
+	static void Simulate(FBattleSimState& S, const FResolvedAbility& A, const FAbilityCast& Cast, FAbilityOutcome& Out, bool bForecastIntents = true);
 
 	// Simulate на копии снимка: S не меняется. false (Out пуст), если источника нет в снимке или он мёртв
-	static bool Preview(const FBattleSimState& S, const FResolvedAbility& A, const FAbilityCast& Cast, FAbilityOutcome& Out);
+	static bool Preview(const FBattleSimState& S, const FResolvedAbility& A, const FAbilityCast& Cast, FAbilityOutcome& Out, bool bForecastIntents = true);
 };

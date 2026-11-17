@@ -55,6 +55,8 @@ public:
 	int32 MainRewardGold = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TArray<FWaveDefinition> Waves;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FCacheGenerationConfig CacheConfig;
 
 	// Runtime and editor use the same placement/reachability checks.
 	bool ValidateConfiguration(TArray<FString>& Errors) const;

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Battle/BattleTargetTypes.h"
 #include "Grid/GridTypes.h"
+#include "Objectives/ObjectiveTypes.h"
 #include "AbilityTypes.generated.h"
 
 class UAbilityDefinition;
@@ -420,6 +421,31 @@ struct FAbilityEvent
 	FBattleTargetRef GetOtherTarget() const { return OtherTarget.IsValid() ? OtherTarget : FBattleTargetRef::Unit(OtherUnitId); }
 };
 
+// Forecast of one already announced intent after the ability, without retargeting.
+USTRUCT(BlueprintType)
+struct FAbilityIntentPreview
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly)
+	int32 UnitId = INDEX_NONE;
+	UPROPERTY(BlueprintReadOnly)
+	int32 Order = 0;
+	UPROPERTY(BlueprintReadOnly)
+	bool bActive = false;
+	UPROPERTY(BlueprintReadOnly)
+	FAbilityCast Cast;
+	UPROPERTY(BlueprintReadOnly)
+	TArray<FAbilityEvent> Events;
+	UPROPERTY(BlueprintReadOnly)
+	TMap<FIntPoint, int32> TileDamage;
+	UPROPERTY(BlueprintReadOnly)
+	TMap<FIntPoint, EGridDirection> PushDirections;
+	UPROPERTY(BlueprintReadOnly)
+	bool bScenarioChanged = false;
+	UPROPERTY(BlueprintReadOnly)
+	FScenarioState ScenarioAfter;
+};
+
 // Полный результат способности в порядке событий
 USTRUCT(BlueprintType)
 struct FAbilityOutcome
@@ -431,6 +457,22 @@ struct FAbilityOutcome
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	TArray<FAbilityEvent> Events;
+
+	UPROPERTY(BlueprintReadOnly)
+	bool bScenarioChanged = false;
+	UPROPERTY(BlueprintReadOnly)
+	FScenarioState ScenarioAfter;
+	UPROPERTY(BlueprintReadOnly)
+	TArray<FAbilityIntentPreview> IntentPreviews;
+
+	bool WillFailObjective() const { return bScenarioChanged && ScenarioAfter.State == EObjectiveState::Failed; }
+	bool IsObjectDestroyed(int32 ObjectId) const
+	{
+		return Events.ContainsByPredicate([ObjectId](const FAbilityEvent& Event)
+		{
+			return Event.Type == EAbilityEventType::ObjectDestroyed && Event.GetTarget() == FBattleTargetRef::Object(ObjectId);
+		});
+	}
 
 	// Суммарный урон юниту, включая столкновения
 	int32 GetDamageTo(int32 UnitId) const
@@ -465,7 +507,7 @@ struct FAbilityOutcome
 		for (int32 Index = Events.Num() - 1; Index >= 0; --Index)
 		{
 			const FAbilityEvent& Event = Events[Index];
-			if (Event.UnitId == UnitId
+			if (Event.GetTarget() == FBattleTargetRef::Unit(UnitId)
 				&& (Event.Type == EAbilityEventType::Push || Event.Type == EAbilityEventType::SourceMove))
 			{
 				OutPosition = Event.To;

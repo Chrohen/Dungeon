@@ -84,9 +84,17 @@ void UMonsterStepPhase::RunSteps()
 void UPreparationPhase::Enter(UBattleSubsystem& Battle)
 {
 	// Первая волна появляется до расстановки героев, чтобы игрок видел противников
-	Battle.SpawnWave();
-	Battle.CurrentWave = 1;
-	Battle.OnWaveChanged.Broadcast(Battle.GetCurrentWave(), Battle.GetTotalWaves());
+	if (Battle.Floor != nullptr)
+	{
+		Battle.PrepareScheduledSpawns(0);
+		Battle.ResolveScheduledSpawns();
+	}
+	else
+	{
+		Battle.SpawnWave();
+		Battle.CurrentWave = 1;
+		Battle.OnWaveChanged.Broadcast(Battle.GetCurrentWave(), Battle.GetTotalWaves());
+	}
 
 	const UBattlefieldConfig* Config = Battle.GetConfig();
 	if (Config != nullptr)
@@ -193,6 +201,7 @@ void UPlayerTurnPhase::Enter(UBattleSubsystem& Battle)
 			Battle.OnUnitChanged.Broadcast(Hero);
 		}
 	}
+	Battle.PrepareScheduledSpawns(Battle.GetTurnNumber());
 	Battle.OnTurnStarted.Broadcast(Battle.GetTurnNumber());
 	Battle.RebuildIntentViews();
 	Battle.CheckBattleEnd();
@@ -227,6 +236,7 @@ bool UResolveIntentsPhase::ProcessMonster(UBattleSubsystem& Battle, AMonsterUnit
 void UResolveIntentsPhase::OnQueueFinished(UBattleSubsystem& Battle)
 {
 	Battle.ClearAllIntents();
+	Battle.CompleteScenarioIntentPhase();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -235,7 +245,11 @@ void UResolveIntentsPhase::OnQueueFinished(UBattleSubsystem& Battle)
 void UWaveSpawnPhase::Enter(UBattleSubsystem& Battle)
 {
 	bool bSpawned = false;
-	if (Battle.GetCurrentWave() < Battle.GetTotalWaves())
+	if (Battle.Floor != nullptr)
+	{
+		bSpawned = Battle.ResolveScheduledSpawns();
+	}
+	else if (Battle.GetCurrentWave() < Battle.GetTotalWaves())
 	{
 		Battle.SpawnWave();
 		++Battle.CurrentWave;

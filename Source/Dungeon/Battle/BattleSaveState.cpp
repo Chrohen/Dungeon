@@ -2,6 +2,9 @@
 #include "Save/DungeonSaveGame.h"
 #include "Data/AbilityDefinition.h"
 #include "Data/BattlefieldConfig.h"
+#include "Data/FloorDefinition.h"
+#include "Data/MonsterDefinition.h"
+#include "Data/ScenarioDefinition.h"
 #include "Data/TileTypeDefinition.h"
 #include "Data/UnitDefinition.h"
 #include "Engine/World.h"
@@ -114,6 +117,17 @@ bool UBattleSubsystem::CaptureSave(UDungeonSaveGame& Out, FString& Error) const
 	Out.TotalWaves = TotalWaves;
 	Out.NextUnitId = NextUnitId;
 	Out.Random = Random;
+	Out.bHasObjectives = bObjectivesInitialized;
+	Out.Floor = Floor.Get();
+	Out.FloorInstanceId = FloorInstanceId;
+	Out.Objects = Objects;
+	Out.Scenario = Scenario;
+	Out.Cache = Cache;
+	Out.Evacuation = Evacuation;
+	Out.NextWaveIndex = NextWaveIndex;
+	Out.NextSpawnOrder = NextSpawnOrder;
+	Out.PendingSpawns = PendingSpawns;
+	Out.SpawnReservations = SpawnReservations;
 	Out.Units.Reset(Units.Num());
 	for (const ADungeonUnit* Unit : Units)
 	{
@@ -148,7 +162,7 @@ bool UBattleSubsystem::CaptureSave(UDungeonSaveGame& Out, FString& Error) const
 bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error)
 {
 	Error.Reset();
-	if (Save.Version != UDungeonSaveGame::CurrentVersion || Save.Sequence < 0)
+	if (!UDungeonSaveGame::IsSupportedVersion(Save.Version) || Save.Sequence < 0)
 	{
 		return RejectSave(Error, TEXT("The save version or sequence is not supported."));
 	}
@@ -164,11 +178,20 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 	{
 		return RejectSave(Error, TEXT("The save contains invalid battle counters or phase."));
 	}
+	if ((Save.Version == 1 && Save.bHasObjectives) || (!Save.bHasObjectives && (!Save.Objects.IsEmpty() || Save.Cache.bGenerationResolved
+		|| Save.Cache.bExists || Save.Cache.bOpened || Save.Cache.RewardId.IsValid() || Save.Cache.ObjectId != INDEX_NONE
+		|| !Save.Floor.IsNull() || Save.FloorInstanceId.IsValid() || !Save.PendingSpawns.IsEmpty() || !Save.SpawnReservations.IsEmpty()
+		|| Save.NextWaveIndex != 0 || Save.NextSpawnOrder != 0 || Save.Scenario.bForwardExitOpen || Save.Scenario.State != EObjectiveState::Pending)))
+	{
+		return RejectSave(Error, TEXT("The save schema does not match its objective state."));
+	}
 	UBattlefieldConfig* SavedConfig = Save.Battlefield.LoadSynchronous();
+	UFloorDefinition* SavedFloor = Save.Floor.LoadSynchronous();
 	if (!IsValid(SavedConfig) || SavedConfig->Width <= 0 || SavedConfig->Height <= 0
 		|| static_cast<int64>(SavedConfig->Width) * SavedConfig->Height > 1048576
 		|| !FMath::IsFinite(SavedConfig->TileSize) || SavedConfig->TileSize <= 0.f
-		|| !IsValid(SavedConfig->DefaultTileType) || Save.TotalWaves != SavedConfig->WaveCount)
+		|| !IsValid(SavedConfig->DefaultTileType) || Save.TotalWaves != (SavedFloor != nullptr ? SavedFloor->Waves.Num() : SavedConfig->WaveCount)
+		|| (!Save.Floor.IsNull() && (SavedFloor == nullptr || !Save.bHasObjectives || SavedFloor->Battlefield != SavedConfig)))
 	{
 		return RejectSave(Error, TEXT("The saved battlefield is missing or invalid."));
 	}
@@ -244,11 +267,143 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 			IntentOrders.Add(State.Intent.Order);
 		}
 	}
-	if ((Save.Phase == EBattlePhase::PlayerTurn && (LivingHeroes == 0 || (LivingMonsters == 0 && Save.CurrentWave >= Save.TotalWaves)))
+	if ((Save.Phase == EBattlePhase::PlayerTurn && (LivingHeroes == 0 || (!Save.bHasObjectives && LivingMonsters == 0 && Save.CurrentWave >= Save.TotalWaves)))
 		|| (Save.Result == EBattleResult::Defeat && LivingHeroes != 0)
 		|| (Save.Result == EBattleResult::Victory && (LivingHeroes == 0 || LivingMonsters != 0 || Save.CurrentWave < Save.TotalWaves)))
 	{
 		return RejectSave(Error, TEXT("The saved result does not match the surviving units."));
+	}
+	if (Save.bHasObjectives)
+	{
+		if (Save.Version < 2 || !Save.FloorInstanceId.IsValid() || !Save.Cache.bGenerationResolved
+			|| !IsSaveEnumValid(Save.Scenario.Type) || !IsSaveEnumValid(Save.Scenario.State)
+			|| Save.Scenario.PassageIntentPhases <= 0 || Save.Scenario.ProtectionIntentPhases <= 0
+			|| Save.Scenario.TimerProgress < 0 || Save.Scenario.LastResolvedRound < 0 || Save.Scenario.LastResolvedRound > Save.TurnNumber
+			|| Save.Scenario.SecondActivationRound < INDEX_NONE || Save.Scenario.SecondActivationRound > Save.TurnNumber
+			|| Save.Scenario.bForwardExitOpen != (Save.Scenario.State == EObjectiveState::Completed))
+		{
+			return RejectSave(Error, TEXT("The save contains invalid scenario progress or cache generation state."));
+		}
+		TSet<int32> ObjectIds;
+		int32 CacheCount = 0;
+		for (const FObjectiveObjectState& Object : Save.Objects)
+		{
+			if (Object.ObjectId < 0 || ObjectIds.Contains(Object.ObjectId) || !IsSaveEnumValid(Object.Type) || !Model.IsInside(Object.Position)
+				|| (Object.bActivated && Object.Type != EObjectiveObjectType::Seal) || (Object.bOpened && Object.Type != EObjectiveObjectType::Cache))
+			{
+				return RejectSave(Error, TEXT("The save contains an invalid objective object."));
+			}
+			ObjectIds.Add(Object.ObjectId);
+			if (Object.IsDestructible())
+			{
+				if (Object.MaxHealth <= 0 || Object.Health < 0 || Object.Health > Object.MaxHealth || Object.bDestroyed != (Object.Health == 0)
+					|| (Object.bDestroyed && Object.bDamageable)) { return RejectSave(Error, TEXT("The save contains invalid object HP.")); }
+			}
+			else if (Object.MaxHealth != 0 || Object.Health != 0 || Object.bDamageable || Object.bDestroyed)
+			{
+				return RejectSave(Error, TEXT("An indestructible saved object has HP or destruction state."));
+			}
+			if (!Object.bDestroyed)
+			{
+				FGridObjectOccupant Occupant;
+				Occupant.ObjectId = Object.ObjectId;
+				if (!Model.PlaceObject(Occupant, Object.Position)) { return RejectSave(Error, TEXT("Saved objects overlap a unit, object or blocked tile.")); }
+			}
+			if (Object.Type == EObjectiveObjectType::Cache) { ++CacheCount; }
+		}
+		if (Save.Cache.bExists)
+		{
+			const FObjectiveObjectState* Object = Save.Objects.FindByPredicate([&](const FObjectiveObjectState& Entry) { return Entry.ObjectId == Save.Cache.ObjectId; });
+			if (CacheCount != 1 || Object == nullptr || Object->Type != EObjectiveObjectType::Cache || Object->Position != Save.Cache.Position
+				|| Object->bOpened != Save.Cache.bOpened || !Save.Cache.RewardId.IsValid()) { return RejectSave(Error, TEXT("The saved cache and reward ID are inconsistent.")); }
+		}
+		else if (CacheCount != 0 || Save.Cache.ObjectId != INDEX_NONE || Save.Cache.bOpened || Save.Cache.RewardId.IsValid())
+		{
+			return RejectSave(Error, TEXT("An absent saved cache has an object or reward."));
+		}
+		const FObjectiveObjectState* Protected = Save.Objects.FindByPredicate([&](const FObjectiveObjectState& Object) { return Object.ObjectId == Save.Scenario.ProtectedObjectId; });
+		if (Save.Scenario.Type == EScenarioType::OpenPassage || Save.Scenario.Type == EScenarioType::ProtectSource)
+		{
+			const EObjectiveObjectType Type = Save.Scenario.Type == EScenarioType::OpenPassage ? EObjectiveObjectType::Mechanism : EObjectiveObjectType::Source;
+			const int32 Duration = Save.Scenario.Type == EScenarioType::OpenPassage ? Save.Scenario.PassageIntentPhases : Save.Scenario.ProtectionIntentPhases;
+			if (Protected == nullptr || Protected->Type != Type || Save.Scenario.TimerProgress > Duration
+				|| (Save.Scenario.State == EObjectiveState::Completed && (Protected->bDestroyed || Protected->bDamageable || Save.Scenario.TimerProgress != Duration))
+				|| (Save.Scenario.State == EObjectiveState::Failed && !Protected->bDestroyed))
+			{
+				return RejectSave(Error, TEXT("The saved protection/passage state does not match its object or timer."));
+			}
+			TSet<int32> SealIds;
+			for (int32 Id : Save.Scenario.SealIds)
+			{
+				const FObjectiveObjectState* Seal = Save.Objects.FindByPredicate([Id](const FObjectiveObjectState& Object) { return Object.ObjectId == Id; });
+				if (Seal == nullptr || Seal->Type != EObjectiveObjectType::Seal || SealIds.Contains(Id)
+					|| (Save.Scenario.SecondActivationRound > 0 && !Seal->bActivated)) { return RejectSave(Error, TEXT("The saved seal activations are invalid.")); }
+				SealIds.Add(Id);
+			}
+			if (SavedFloor != nullptr && Save.Scenario.Type == EScenarioType::OpenPassage && Save.Scenario.SealIds.Num() != 2)
+			{
+				return RejectSave(Error, TEXT("A saved passage floor requires two seals."));
+			}
+		}
+		if (Save.Scenario.Type == EScenarioType::KillGuardian && Save.Scenario.GuardianUnitId != INDEX_NONE)
+		{
+			const FDungeonUnitSaveState* Guardian = Save.Units.FindByPredicate([&](const FDungeonUnitSaveState& Unit) { return Unit.UnitId == Save.Scenario.GuardianUnitId; });
+			if (Guardian == nullptr || Guardian->Team != EUnitTeam::Monster || (Save.Scenario.State == EObjectiveState::Completed && Guardian->bAlive))
+			{
+				return RejectSave(Error, TEXT("The saved guardian reference is invalid."));
+			}
+		}
+		if (SavedFloor != nullptr)
+		{
+			if (SavedFloor->Scenario == nullptr || Save.Scenario.Type != SavedFloor->Scenario->Type || Save.NextWaveIndex < 0
+				|| Save.NextWaveIndex > SavedFloor->Waves.Num() || Save.CurrentWave > Save.NextWaveIndex || Save.NextSpawnOrder < 0)
+			{
+				return RejectSave(Error, TEXT("The saved floor schedule is invalid."));
+			}
+			TSet<int32> PendingIds;
+			int32 AnnouncedSpawns = 0;
+			int32 ExpectedProcessedWaves = 0;
+			int32 ExpectedAnnouncedWaves = 0;
+			for (const FWaveDefinition& Wave : SavedFloor->Waves)
+			{
+				if (Wave.SpawnRound < Save.TurnNumber) { ++ExpectedProcessedWaves; }
+				if (Wave.SpawnRound <= Save.TurnNumber) { ++ExpectedAnnouncedWaves; AnnouncedSpawns += Wave.Monsters.Num(); }
+			}
+			if (Save.CurrentWave != ExpectedProcessedWaves || Save.NextWaveIndex != ExpectedAnnouncedWaves || Save.NextSpawnOrder != AnnouncedSpawns)
+			{
+				return RejectSave(Error, TEXT("The saved wave cursor does not match the completed round."));
+			}
+			TSet<int32> PendingOrders;
+			TMap<FIntPoint, int32> Reservations;
+			for (const FPendingSpawn& Pending : Save.PendingSpawns)
+			{
+				const FWaveDefinition* Wave = nullptr;
+				for (int32 Index = 0; Index < Save.NextWaveIndex; ++Index) { if (SavedFloor->Waves[Index].WaveId == Pending.WaveId) { Wave = &SavedFloor->Waves[Index]; break; } }
+				const FWaveMonsterDefinition* Entry = Wave != nullptr ? Wave->Monsters.FindByPredicate([&](const FWaveMonsterDefinition& Monster) { return Monster.SpawnId == Pending.SpawnId; }) : nullptr;
+				if (Entry == nullptr || Pending.Monster == nullptr || Entry->Monster != Pending.Monster || PendingIds.Contains(Pending.SpawnId)
+					|| Pending.Order < 0 || Pending.Order >= Save.NextSpawnOrder || PendingOrders.Contains(Pending.Order)
+					|| (Pending.bHasLastBlockedTile && !Model.IsInside(Pending.LastBlockedTile))) { return RejectSave(Error, TEXT("The saved pending spawn is invalid.")); }
+				PendingIds.Add(Pending.SpawnId);
+				PendingOrders.Add(Pending.Order);
+				if (Pending.bHasAssignedTile)
+				{
+					if (!Model.IsPassable(Pending.AssignedTile) || !SavedConfig->MonsterSpawnArea.Contains(Pending.AssignedTile)
+						|| Save.Evacuation.EntranceTiles.Contains(Pending.AssignedTile) || Save.Evacuation.ExitTiles.Contains(Pending.AssignedTile)
+						|| Reservations.Contains(Pending.AssignedTile)) { return RejectSave(Error, TEXT("The saved spawn reservation is invalid.")); }
+					Reservations.Add(Pending.AssignedTile, Pending.SpawnId);
+				}
+			}
+			if (Reservations.OrderIndependentCompareEqual(Save.SpawnReservations) == false) { return RejectSave(Error, TEXT("The saved spawn reservations do not match the queue.")); }
+			if (Save.Scenario.Type == EScenarioType::Clearance && Save.Scenario.State == EObjectiveState::Completed
+				&& (LivingMonsters > 0 || Save.NextWaveIndex < SavedFloor->Waves.Num() || !Save.PendingSpawns.IsEmpty()))
+			{
+				return RejectSave(Error, TEXT("Clearance is incomplete while monsters or future spawns remain."));
+			}
+		}
+		else if (Save.NextWaveIndex != 0 || !Save.PendingSpawns.IsEmpty() || !Save.SpawnReservations.IsEmpty())
+		{
+			return RejectSave(Error, TEXT("A legacy schedule cannot contain scenario spawn state."));
+		}
 	}
 	return true;
 }
@@ -267,6 +422,7 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 	}
 	TGuardValue<bool> RestoreGuard(bRestoringSave, true);
 	TStrongObjectPtr<UBattlefieldConfig> SavedConfig(Save.Battlefield.Get());
+	TStrongObjectPtr<UFloorDefinition> SavedFloor(Save.Floor.Get());
 	TArray<ADungeonUnit*> StagedUnits;
 	StagedUnits.Reserve(Save.Units.Num());
 	for (const FDungeonUnitSaveState& State : Save.Units)
@@ -306,6 +462,26 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 	Random = Save.Random;
 	Result = Save.Result;
 	CurrentPhase = Save.Phase;
+	bObjectivesInitialized = Save.bHasObjectives;
+	Floor = SavedFloor.Get();
+	FloorInstanceId = Save.FloorInstanceId;
+	Objects = Save.Objects;
+	Scenario = Save.Scenario;
+	Cache = Save.Cache;
+	Evacuation = Save.Evacuation;
+	NextWaveIndex = Save.NextWaveIndex;
+	NextSpawnOrder = Save.NextSpawnOrder;
+	PendingSpawns = Save.PendingSpawns;
+	SpawnReservations = Save.SpawnReservations;
+	for (const FObjectiveObjectState& Object : Objects)
+	{
+		if (!Object.bDestroyed)
+		{
+			FGridObjectOccupant Occupant;
+			Occupant.ObjectId = Object.ObjectId;
+			InGrid->GetMutableModel().PlaceObject(Occupant, Object.Position);
+		}
+	}
 	for (ADungeonUnit* Unit : StagedUnits)
 	{
 		Units.Add(Unit);
@@ -329,6 +505,8 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 
 	// Send notifications only. Phase entry would reset actions and cooldowns.
 	OnBattleStarted.Broadcast();
+	for (const FObjectiveObjectState& Object : Objects) { OnObjectChanged.Broadcast(Object.ObjectId); }
+	if (bObjectivesInitialized) { OnScenarioChanged.Broadcast(); }
 	for (ADungeonUnit* Unit : Units)
 	{
 		OnUnitSpawned.Broadcast(Unit);

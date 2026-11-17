@@ -5,6 +5,7 @@
 #include "Data/TileTypeDefinition.h"
 #include "Misc/DataValidation.h"
 #include "Units/MonsterUnit.h"
+#include "Objectives/ScenarioRules.h"
 
 namespace
 {
@@ -55,6 +56,10 @@ FObjectiveObjectState FObjectiveObjectDefinition::MakeInitialState() const
 bool UFloorDefinition::ValidateConfiguration(TArray<FString>& Errors) const
 {
 	const int32 InitialErrors = Errors.Num();
+	if (!FMath::IsFinite(CacheConfig.Chance) || CacheConfig.Chance < 0.f || CacheConfig.Chance > 1.f)
+	{
+		Errors.Add(TEXT("Cache chance must be between zero and one."));
+	}
 	if (Battlefield == nullptr)
 	{
 		Errors.Add(TEXT("Battlefield is not set."));
@@ -122,6 +127,8 @@ bool UFloorDefinition::ValidateConfiguration(TArray<FString>& Errors) const
 		return false;
 	}
 	FGridModel Terrain = MakeTerrain(*Battlefield);
+	const int32 CacheCount = Objects.FilterByPredicate([](const FObjectiveObjectDefinition& Object) { return Object.Type == EObjectiveObjectType::Cache; }).Num();
+	if (CacheCount > 1 || (CacheCount > 0 && CacheConfig.bForcePlacement)) { Errors.Add(TEXT("Configure only one cache, either a placement or forced generation.")); }
 	TSet<FIntPoint> HeroTiles, ObjectTiles, ZoneTiles;
 	for (const FHeroPlacement& Placement : Battlefield->HeroPlacements) { HeroTiles.Add(Placement.Position); }
 	TMap<int32, const FObjectiveObjectDefinition*> ObjectsById;
@@ -154,6 +161,22 @@ bool UFloorDefinition::ValidateConfiguration(TArray<FString>& Errors) const
 	};
 	CheckZone(EntranceTiles, TEXT("Entrance"));
 	CheckZone(ExitTiles, TEXT("Exit"));
+	if (CacheConfig.bForcePlacement)
+	{
+		FGridModel CacheGrid = Terrain;
+		TArray<FIntPoint> Starts;
+		for (const FHeroPlacement& Hero : Battlefield->HeroPlacements) { Starts.Add(Hero.Position); }
+		for (const FObjectiveObjectDefinition& Object : Objects)
+		{
+			FGridObjectOccupant Occupant;
+			Occupant.ObjectId = Object.ObjectId;
+			CacheGrid.PlaceObject(Occupant, Object.Position);
+		}
+		if (!FScenarioRules::CanPlaceCache(CacheGrid, CacheConfig.ForcedPosition, Starts, EntranceTiles, ExitTiles))
+		{
+			Errors.Add(TEXT("Forced cache placement requires a free reachable tile outside starts, objects and evacuation zones."));
+		}
+	}
 	if (Scenario != nullptr)
 	{
 		auto CheckObjectRef = [&](int32 Id, EObjectiveObjectType Type)
@@ -237,6 +260,10 @@ bool UFloorDefinition::BuildInitialState(FGridModel& OutGrid, FBattleState& OutS
 		}
 		State.Objects.Add(Object.MakeInitialState());
 	}
+	FScenarioRules::Initialize(State.Scenario, State.Objects);
+	TArray<FIntPoint> Starts;
+	for (const FHeroPlacement& Hero : Battlefield->HeroPlacements) { Starts.Add(Hero.Position); }
+	FScenarioRules::GenerateCache(Grid, State.Objects, State.Cache, State.Random, CacheConfig, Starts, EntranceTiles, ExitTiles);
 	OutGrid = MoveTemp(Grid);
 	OutState = MoveTemp(State);
 	return true;
