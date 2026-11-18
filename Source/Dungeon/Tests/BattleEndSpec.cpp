@@ -226,7 +226,13 @@ void FBattleEndSpec::Define()
 			AMonsterUnit* Second = TestWorld.SpawnMonster(FIntPoint(1, 3), 3, TestWorld.MakeAbility({ AbilityTest::MakeDamage(1) }));
 			Battle->EndPlayerTurn();
 			TickUntil(EBattlePhase::PlayerTurn);
-			TestTrue("both have intents", First->HasIntent() && Second->HasIntent());
+			TestTrue("lethal intent selected", First->HasIntent());
+			TestFalse("expected dead hero is not targeted again", Second->HasIntent());
+			// Keep a stale later intent to verify that Finished cancels the rest of the queue.
+			FMonsterIntent Later;
+			Later.bActive = true; Later.AbilityIndex = 0; Later.Order = 2;
+			Later.SelectedOffset = Hero->GridPosition - Second->GridPosition;
+			Second->SetIntent(Later);
 			Recorder->Reset();
 
 			Battle->EndPlayerTurn();

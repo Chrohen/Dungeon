@@ -5,6 +5,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Grid/DungeonGridActor.h"
 #include "Tests/BattleTestHelpers.h"
+#include "Tests/AbilityTestHelpers.h"
 #include "Units/DungeonUnit.h"
 #include "Units/HeroUnit.h"
 #include "Data/MonsterDefinition.h"
@@ -343,7 +344,7 @@ void FBattlePhasesSpec::Define()
 		auto PrepareMovingMonster = [this]()
 		{
 			TestWorld.GetConfig()->MonsterSpawnArea = FGridArea{ 7, 7, 1, 1 };
-			TestWorld.SetWaves({ TestWorld.MakeMonsterDefinition(1, 3) }, 5);
+			TestWorld.SetWaves({ TestWorld.MakeMonsterDefinition(1, 3, {TestWorld.MakeAbility({AbilityTest::MakeDamage(1)})}) }, 5);
 			TestWorld.SetRules(1, 0.4f);
 		};
 
@@ -421,7 +422,7 @@ void FBattlePhasesSpec::Define()
 				return;
 			}
 			TestWorld.GetConfig()->MonsterSpawnArea = FGridArea{ 7, 7, 1, 1 };
-			TestWorld.SetWaves({ TestWorld.MakeMonsterDefinition(1, 3) }, 5);
+			TestWorld.SetWaves({ TestWorld.MakeMonsterDefinition(1, 3, {TestWorld.MakeAbility({AbilityTest::MakeDamage(1)})}) }, 5);
 			Battle->StartBattle(TestWorld.GetConfig(), TestWorld.GetGrid());
 
 			TestEqual("the monster moved", Recorder->UnitMovedCount, 1);

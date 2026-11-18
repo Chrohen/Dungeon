@@ -48,6 +48,12 @@ void UBattleSubsystem::PrepareScheduledSpawns(int32 Round)
 {
 	if (Floor == nullptr || Grid == nullptr || IsBattleOver()) { return; }
 	SpawnReservations.Reset();
+	// Preserve every published assignment before searching for cells for waiting entries.
+	// Occupying a warning during PlayerTurn must never reroll that warning.
+	for (const FPendingSpawn& Pending : PendingSpawns)
+	{
+		if (Pending.bHasAssignedTile) { SpawnReservations.Add(Pending.AssignedTile, Pending.SpawnId); }
+	}
 	auto Candidates = [&]()
 	{
 		TArray<FIntPoint> ResultTiles;

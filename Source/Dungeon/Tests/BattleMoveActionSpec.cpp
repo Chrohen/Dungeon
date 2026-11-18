@@ -355,7 +355,7 @@ void FBattleMoveActionSpec::Define()
 				return;
 			}
 			TestWorld.GetConfig()->MonsterSpawnArea = FGridArea{ 7, 7, 1, 1 };
-			TestWorld.SetWaves({ TestWorld.MakeMonsterDefinition(1, 3) }, 5);
+			TestWorld.SetWaves({ TestWorld.MakeMonsterDefinition(1, 3, {TestWorld.MakeAbility({AbilityTest::MakeDamage(1)})}) }, 5);
 			Battle->StartBattle(TestWorld.GetConfig(), TestWorld.GetGrid());
 
 			TestEqual("OnUnitMoved count", Recorder->UnitMovedCount, 1);
@@ -395,7 +395,7 @@ void FBattleMoveActionSpec::Define()
 				return;
 			}
 			TestWorld.GetConfig()->MonsterSpawnArea = FGridArea{ 7, 7, 1, 1 };
-			TestWorld.SetWaves({ TestWorld.MakeMonsterDefinition(1, 3) }, 1);
+			TestWorld.SetWaves({ TestWorld.MakeMonsterDefinition(1, 3, {TestWorld.MakeAbility({AbilityTest::MakeDamage(1)})}) }, 1);
 			Battle->StartBattle(TestWorld.GetConfig(), TestWorld.GetGrid());
 			const FIntPoint AfterFirstTurn = Battle->GetLivingMonsters()[0]->GridPosition;
 

@@ -427,10 +427,15 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 			int32 AnnouncedSpawns = 0;
 			int32 ExpectedProcessedWaves = 0;
 			int32 ExpectedAnnouncedWaves = 0;
+			TMap<int32, int32> ExpectedSpawnOrders;
 			for (const FWaveDefinition& Wave : SavedFloor->Waves)
 			{
 				if (Wave.SpawnRound < Save.TurnNumber) { ++ExpectedProcessedWaves; }
-				if (Wave.SpawnRound <= Save.TurnNumber) { ++ExpectedAnnouncedWaves; AnnouncedSpawns += Wave.Monsters.Num(); }
+				if (Wave.SpawnRound <= Save.TurnNumber)
+				{
+					++ExpectedAnnouncedWaves;
+					for (const FWaveMonsterDefinition& Entry : Wave.Monsters) { ExpectedSpawnOrders.Add(Entry.SpawnId, AnnouncedSpawns++); }
+				}
 			}
 			if (Save.CurrentWave != ExpectedProcessedWaves || Save.NextWaveIndex != ExpectedAnnouncedWaves || Save.NextSpawnOrder != AnnouncedSpawns)
 			{
@@ -438,16 +443,20 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 			}
 			TSet<int32> PendingOrders;
 			TMap<FIntPoint, int32> Reservations;
+			int32 PreviousPendingOrder = INDEX_NONE;
 			for (const FPendingSpawn& Pending : Save.PendingSpawns)
 			{
 				const FWaveDefinition* Wave = nullptr;
 				for (int32 Index = 0; Index < Save.NextWaveIndex; ++Index) { if (SavedFloor->Waves[Index].WaveId == Pending.WaveId) { Wave = &SavedFloor->Waves[Index]; break; } }
 				const FWaveMonsterDefinition* Entry = Wave != nullptr ? Wave->Monsters.FindByPredicate([&](const FWaveMonsterDefinition& Monster) { return Monster.SpawnId == Pending.SpawnId; }) : nullptr;
+				const int32* ExpectedOrder = ExpectedSpawnOrders.Find(Pending.SpawnId);
 				if (Entry == nullptr || Pending.Monster == nullptr || Entry->Monster != Pending.Monster || PendingIds.Contains(Pending.SpawnId)
+					|| ExpectedOrder == nullptr || Pending.Order != *ExpectedOrder || Pending.Order <= PreviousPendingOrder
 					|| Pending.Order < 0 || Pending.Order >= Save.NextSpawnOrder || PendingOrders.Contains(Pending.Order)
 					|| (Pending.bHasLastBlockedTile && !Model.IsInside(Pending.LastBlockedTile))) { return RejectSave(Error, TEXT("The saved pending spawn is invalid.")); }
 				PendingIds.Add(Pending.SpawnId);
 				PendingOrders.Add(Pending.Order);
+				PreviousPendingOrder = Pending.Order;
 				if (Pending.bHasAssignedTile)
 				{
 					if (!Model.IsPassable(Pending.AssignedTile) || !SavedConfig->MonsterSpawnArea.Contains(Pending.AssignedTile)

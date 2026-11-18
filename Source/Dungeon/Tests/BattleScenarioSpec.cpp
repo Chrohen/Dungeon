@@ -294,6 +294,82 @@ void FBattleScenarioSpec::Define()
 		Battle->EndPlayerTurn();
 		TestEqual("each spawn once", Battle->GetLivingMonsters().Num(), 2);
 	});
+	It("publishes warnings before the first player-turn hero notification", [this]()
+	{
+		AddWave(0, 1, {100, 101});
+		bool bObserved = false;
+		Recorder->UnitChangedHook = [this, &bObserved](ADungeonUnit* Unit)
+		{
+			if (!Battle->IsPlayerTurn()) { return; }
+			bObserved = true;
+			TestEqual("warnings already reserved", Battle->GetSpawnReservations().Num(), 2);
+		};
+		Start();
+		Recorder->UnitChangedHook = nullptr;
+		TestTrue("observed player-turn notification", bObserved);
+	});
+	It("serves never-assigned old entries before new waves without spending RNG on retries", [this]()
+	{
+		World.GetConfig()->MonsterSpawnArea = FGridArea{4, 2, 1, 1};
+		AddWave(0, 0, {100, 101}); AddWave(1, 1, {102});
+		if (!Start()) { return; }
+		TestEqual("first wave processed", Battle->GetCurrentWave(), 1);
+		if (!TestEqual("two waiting entries", Battle->GetPendingSpawns().Num(), 2)) { return; }
+		TestFalse("old entry never assigned", Battle->GetPendingSpawns()[0].bHasLastBlockedTile);
+		const int32 Seed = Battle->GetRandom().GetCurrentSeed();
+		if (!SaveToDisk() || !LoadFromDisk()) { return; }
+		TestEqual("kill initial occupant", Attack(Battle->GetLivingMonsters()[0]), EBattleActionResult::Success);
+		TestEqual("no mid-turn reassignment", Battle->GetSpawnReservations().Num(), 0);
+		Battle->EndPlayerTurn();
+		TestEqual("both events processed", Battle->GetCurrentWave(), 2);
+		TestEqual("old entry first", Battle->GetPendingSpawns()[0].SpawnId, 101);
+		TestTrue("old entry gets sole cell", Battle->GetPendingSpawns()[0].bHasAssignedTile);
+		TestFalse("new entry waits", Battle->GetPendingSpawns()[1].bHasAssignedTile);
+		TestEqual("stable first cell", Battle->GetPendingSpawns()[0].AssignedTile, FIntPoint(4, 2));
+		TestEqual("retry does not consume RNG", Battle->GetRandom().GetCurrentSeed(), Seed);
+		if (!SaveToDisk() || !LoadFromDisk()) { return; }
+		Battle->EndPlayerTurn();
+		TestEqual("old entry spawned", Battle->GetLivingMonsters().Num(), 1);
+		TestEqual("new entry retained", Battle->GetPendingSpawns()[0].SpawnId, 102);
+		TestEqual("schedule exhausted", Battle->GetCurrentWave(), 2);
+	});
+	It("retries a blocked warning at the nearest cell with X then Y tie order", [this]()
+	{
+		World.GetConfig()->MonsterSpawnArea = FGridArea{4, 2, 2, 2};
+		AddWave(0, 1, {100});
+		if (!Start()) { return; }
+		const FIntPoint Original = Battle->GetPendingSpawns()[0].AssignedTile;
+		if (!TestNotNull("block warning", World.SpawnHero(Original))) { return; }
+		const int32 Seed = Battle->GetRandom().GetCurrentSeed();
+		if (!SaveToDisk() || !LoadFromDisk()) { return; }
+		TestEqual("occupied warning preserved on load", Battle->GetPendingSpawns()[0].AssignedTile, Original);
+		Battle->EndPlayerTurn();
+		FIntPoint Expected = FIntPoint::ZeroValue; int32 Best = MAX_int32;
+		for (int32 X = 4; X <= 5; ++X)
+		{
+			for (int32 Y = 2; Y <= 3; ++Y)
+			{
+				const FIntPoint Tile(X, Y); if (Tile == Original) { continue; }
+				const int32 Distance = FMath::Abs(X - Original.X) + FMath::Abs(Y - Original.Y);
+				if (Distance < Best) { Best = Distance; Expected = Tile; }
+			}
+		}
+		TestEqual("no immediate replacement spawn", Battle->GetLivingMonsters().Num(), 0);
+		TestEqual("remember blocked warning", Battle->GetPendingSpawns()[0].LastBlockedTile, Original);
+		TestEqual("nearest deterministic retry", Battle->GetPendingSpawns()[0].AssignedTile, Expected);
+		TestEqual("no retry RNG", Battle->GetRandom().GetCurrentSeed(), Seed);
+	});
+	It("rejects reordered queues and orders that disagree with the schedule", [this]()
+	{
+		AddWave(0, 1, {100, 101});
+		if (!Start()) { return; }
+		TStrongObjectPtr<UDungeonSaveGame> Save(NewObject<UDungeonSaveGame>()); FString Error;
+		if (!TestTrue("capture", Battle->CaptureSave(*Save, Error))) { return; }
+		Save->PendingSpawns.Swap(0, 1);
+		TestFalse("reordered queue rejected", Battle->ValidateSave(*Save, Error));
+		Save->PendingSpawns[0].Order = 0; Save->PendingSpawns[1].Order = 1;
+		TestFalse("reassigned order rejected", Battle->ValidateSave(*Save, Error));
+	});
 	It("does not complete clearance while a scheduled spawn is deferred by occupancy", [this]()
 	{
 		AddWave(0, 1, {100});

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Abilities/AbilityTypes.h"
+#include "Battle/BattleTargetTypes.h"
 #include "MonsterAITypes.generated.h"
 
 UENUM(BlueprintType)
@@ -21,7 +22,25 @@ struct FMonsterBehaviorProfile
 	float DamageWeight = 10.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
-	float KillWeight = 20.f;
+	float KillWeight = 30.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float ObjectDamageWeight = 4.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float ObjectKillWeight = 8.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float AdjacencyMultiplier = 1.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	EAIPrimaryTarget PrimaryTarget = EAIPrimaryTarget::Hero;
+
+	static FMonsterBehaviorProfile Destroyer()
+	{
+		FMonsterBehaviorProfile Profile;
+		Profile.DamageWeight = 6.f; Profile.KillWeight = 24.f;
+		Profile.ObjectDamageWeight = 12.f; Profile.ObjectKillWeight = 24.f;
+		Profile.PreferredDistance = 3; Profile.PrimaryTarget = EAIPrimaryTarget::ProtectedObject;
+		return Profile;
+	}
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	int32 PreferredDistance = 1;
@@ -68,9 +87,9 @@ struct FAIVariant
 };
 
 // Что выбрали предыдущие монстры в этой фазе: тайлы их областей действия
-// и ожидаемое здоровье героев по UnitId
+// и ожидаемое здоровье героев/объектов по типизированным ссылкам
 struct FMonsterAIContext
 {
 	TSet<FIntPoint> DangerTiles;
-	TMap<int32, int32> ExpectedHealth;
+	TMap<FBattleTargetRef, int32> ExpectedHealth;
 };

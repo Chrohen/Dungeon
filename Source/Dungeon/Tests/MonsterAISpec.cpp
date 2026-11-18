@@ -74,6 +74,7 @@ void FMonsterAISpec::Define()
 		Bed.Init();
 		Abilities.Reset();
 		Profile = FMonsterBehaviorProfile();
+		Profile.KillWeight = 20.f; // Explicit legacy scoring fixture.
 		Context = FMonsterAIContext();
 		Random.Initialize(1);
 	});
@@ -261,16 +262,16 @@ void FMonsterAISpec::Define()
 			TestEqual("second: Score", Second.Score, 19.f);
 		});
 
-		It("a hit on a hero with zero expected health still counts as attacking", [this, SetupTwoHeroes]()
+		It("a hit on a hero with zero expected health does not count as attacking", [this, SetupTwoHeroes]()
 		{
 			SetupTwoHeroes();
 			Bed.State.KillUnit(HeroB);
-			Context.ExpectedHealth.Remove(HeroB);
-			Context.ExpectedHealth.Add(HeroA, 0);
+			Context.ExpectedHealth.Remove(FBattleTargetRef::Unit(HeroB));
+			Context.ExpectedHealth.Add(FBattleTargetRef::Unit(HeroA), 0);
 
 			const FAIVariant Variant = Choose(MonsterId, 0, false);
-			TestTrue("bAttacking by the real damage", Variant.bAttacking);
-			TestEqual("Score has no damage and no kill", Variant.Score, -1.f);
+			TestFalse("zero expected HP is not a target", Variant.bAttacking);
+			TestEqual("no intent", Variant.AbilityIndex, INDEX_NONE);
 		});
 
 		It("kill weight raises the score of a killing variant", [this]()
@@ -371,6 +372,78 @@ void FMonsterAISpec::Define()
 			const int32 SeedBefore = Random.GetCurrentSeed();
 			Choose(MonsterId, 4, true);
 			TestEqual("the stream is untouched", Random.GetCurrentSeed(), SeedBefore);
+		});
+	});
+
+	Describe("Target scenario rules", [this]()
+	{
+		It("separates equal unit and object IDs and compares both categories", [this]()
+		{
+			Bed.AddUnit(MonsterId, EUnitTeam::Monster, FIntPoint(3, 3), 3);
+			Bed.AddUnit(HeroA, EUnitTeam::Hero, FIntPoint(2, 2), 5);
+			FObjectiveObjectState Object; Object.ObjectId = HeroA; Object.Type = EObjectiveObjectType::Source;
+			Object.Position = FIntPoint(4, 3); Object.Health = Object.MaxHealth = 2; Object.bDamageable = true;
+			Bed.State.Objects.Add(Object); FGridObjectOccupant Occupant; Occupant.ObjectId = HeroA;
+			Bed.State.Grid.PlaceObject(Occupant, Object.Position);
+			Bed.State.Scenario.Type = EScenarioType::ProtectSource; Bed.State.Scenario.State = EObjectiveState::Active;
+			Bed.State.Scenario.ProtectedObjectId = HeroA;
+			Abilities = {MakeState(MakeSingleTarget({MakeDamage(2, EAreaPart::All, ETargetFilter::UnitsAndDestructibleObjects)}, 14))};
+			ResetContext(); TestEqual("typed entries", Context.ExpectedHealth.Num(), 2);
+			Profile = FMonsterBehaviorProfile::Destroyer();
+			const FAIVariant Destroy = Choose(MonsterId, 0, false);
+			TestEqual("destroyer targets source", Destroy.SelectedTile, Object.Position);
+			FMonsterAI::RegisterChoice(Bed.State, Destroy, Context);
+			TestEqual("object expected dead", Context.ExpectedHealth[FBattleTargetRef::Object(HeroA)], 0);
+			TestEqual("hero unaffected", Context.ExpectedHealth[FBattleTargetRef::Unit(HeroA)], 5);
+			TestEqual("next monster chooses hero", Choose(MonsterId, 0, false).SelectedTile, FIntPoint(2, 2));
+			const FMonsterAIContext Fresh = FMonsterAI::MakeContext(Bed.State);
+			TestEqual("new phase restores actual object HP", Fresh.ExpectedHealth[FBattleTargetRef::Object(HeroA)], 2);
+			Context = Fresh; Profile = FMonsterBehaviorProfile();
+			TestEqual("pursuer chooses hero", Choose(MonsterId, 0, false).SelectedTile, FIntPoint(2, 2));
+		});
+		It("multiplies adjacent hero damage but never the kill bonus", [this]()
+		{
+			Bed.AddUnit(MonsterId, EUnitTeam::Monster, FIntPoint(3, 3), 3);
+			Bed.AddUnit(HeroA, EUnitTeam::Hero, FIntPoint(4, 4), 1);
+			FObjectiveObjectState Object; Object.ObjectId = 20; Object.Type = EObjectiveObjectType::Source;
+			Object.Position = FIntPoint(4, 3); Object.Health = Object.MaxHealth = 6; Object.bDamageable = true;
+			Bed.State.Objects.Add(Object); Bed.State.Scenario.ProtectedObjectId = 20;
+			Bed.State.Scenario.State = EObjectiveState::Active;
+			Abilities = {MakeState(MakePoke(2, 2))}; Profile.DistanceWeight = 0.f; ResetContext();
+			TestEqual("15 damage score plus 20 kill", Choose(MonsterId, 0, false).Score, 35.f);
+			Bed.State.Objects[0].bDamageable = false; Bed.State.Scenario.State = EObjectiveState::Completed;
+			ResetContext(); TestEqual("completed protection removes multiplier", Choose(MonsterId, 0, false).Score, 30.f);
+		});
+		It("takes a detour away from the hero toward a future attack position", [this]()
+		{
+			TArray<FIntPoint> Walls; for (int32 Y = 1; Y < 8; ++Y) { Walls.Add(FIntPoint(2, Y)); }
+			Bed.Init(Walls); Bed.AddUnit(MonsterId, EUnitTeam::Monster, FIntPoint(1, 6), 3);
+			Bed.AddUnit(HeroA, EUnitTeam::Hero, FIntPoint(4, 6), 5); ResetContext(); Abilities = {MakeState(MakePoke(1))};
+			TestEqual("moves toward distant opening", Choose(MonsterId, 1, true).MoveTile, FIntPoint(1, 5));
+		});
+		It("falls back to object attack positions when heroes are unreachable", [this]()
+		{
+			TArray<FIntPoint> Walls; for (int32 Y = 0; Y < 8; ++Y) { Walls.Add(FIntPoint(2, Y)); }
+			Bed.Init(Walls); Bed.AddUnit(MonsterId, EUnitTeam::Monster, FIntPoint(1, 6), 3);
+			Bed.AddUnit(HeroA, EUnitTeam::Hero, FIntPoint(4, 6), 5);
+			FObjectiveObjectState Object; Object.ObjectId = 20; Object.Type = EObjectiveObjectType::Source;
+			Object.Position = FIntPoint(1, 0); Object.Health = Object.MaxHealth = 6; Object.bDamageable = true;
+			Bed.State.Objects.Add(Object); FGridObjectOccupant Occupant; Occupant.ObjectId = 20;
+			Bed.State.Grid.PlaceObject(Occupant, Object.Position);
+			Bed.State.Scenario.State = EObjectiveState::Active; Bed.State.Scenario.ProtectedObjectId = 20;
+			Abilities = {MakeState(MakeSingleTarget({MakeDamage(1, EAreaPart::All, ETargetFilter::UnitsAndDestructibleObjects)}))};
+			ResetContext(); const FAIVariant Variant = Choose(MonsterId, 1, true);
+			TestEqual("moves toward alternative object", Variant.MoveTile, FIntPoint(1, 5));
+			TestFalse("future attack is not a current intent", Variant.bAttacking);
+		});
+		It("waits when no future attack position is reachable", [this]()
+		{
+			TArray<FIntPoint> Walls; for (int32 Y = 0; Y < 8; ++Y) { Walls.Add(FIntPoint(2, Y)); }
+			Bed.Init(Walls); Bed.AddUnit(MonsterId, EUnitTeam::Monster, FIntPoint(1, 6), 3);
+			Bed.AddUnit(HeroA, EUnitTeam::Hero, FIntPoint(4, 6), 5); ResetContext(); Abilities = {MakeState(MakePoke(1))};
+			const int32 Seed = Random.GetCurrentSeed();
+			TestEqual("stays", Choose(MonsterId, 3, true).MoveTile, FIntPoint(1, 6));
+			TestEqual("no random choice", Random.GetCurrentSeed(), Seed);
 		});
 	});
 
@@ -488,8 +561,8 @@ void FMonsterAISpec::Define()
 			FMonsterAI::RegisterChoice(Bed.State, Variant, Context);
 			TestEqual("DangerTiles", Context.DangerTiles.Num(), 1);
 			TestTrue("the area tile", Context.DangerTiles.Contains(FIntPoint(4, 3)));
-			TestEqual("hit hero", Context.ExpectedHealth[HeroA], 3);
-			TestEqual("other hero", Context.ExpectedHealth[HeroB], 4);
+			TestEqual("hit hero", Context.ExpectedHealth[FBattleTargetRef::Unit(HeroA)], 3);
+			TestEqual("other hero", Context.ExpectedHealth[FBattleTargetRef::Unit(HeroB)], 4);
 		});
 
 		It("the expected health does not go below zero", [this]()
@@ -497,13 +570,13 @@ void FMonsterAISpec::Define()
 			Bed.AddUnit(MonsterId, EUnitTeam::Monster, FIntPoint(3, 3), 3);
 			Bed.AddUnit(HeroA, EUnitTeam::Hero, FIntPoint(4, 3), 3);
 			ResetContext();
-			Context.ExpectedHealth[HeroA] = 1;
+			Context.ExpectedHealth[FBattleTargetRef::Unit(HeroA)] = 1;
 			Abilities = { MakeState(MakePoke(2)) };
 
 			const FAIVariant Variant = Choose(MonsterId, 0, false);
 			TestEqual("Score has the damage limited to 1 and a kill", Variant.Score, 30.f);
 			FMonsterAI::RegisterChoice(Bed.State, Variant, Context);
-			TestEqual("ExpectedHealth", Context.ExpectedHealth[HeroA], 0);
+			TestEqual("ExpectedHealth", Context.ExpectedHealth[FBattleTargetRef::Unit(HeroA)], 0);
 		});
 
 		It("a non-attacking variant does not change the context", [this]()
@@ -516,7 +589,7 @@ void FMonsterAISpec::Define()
 			const FAIVariant Variant = Choose(MonsterId, 3, true);
 			FMonsterAI::RegisterChoice(Bed.State, Variant, Context);
 			TestEqual("DangerTiles", Context.DangerTiles.Num(), 0);
-			TestEqual("ExpectedHealth", Context.ExpectedHealth[HeroA], 5);
+			TestEqual("ExpectedHealth", Context.ExpectedHealth[FBattleTargetRef::Unit(HeroA)], 5);
 		});
 	});
 
@@ -533,8 +606,8 @@ void FMonsterAISpec::Define()
 			const FMonsterAIContext Made = FMonsterAI::MakeContext(Bed.State);
 			TestEqual("DangerTiles", Made.DangerTiles.Num(), 0);
 			TestEqual("ExpectedHealth.Num", Made.ExpectedHealth.Num(), 2);
-			TestEqual("wounded hero", Made.ExpectedHealth[HeroA], 2);
-			TestEqual("healthy hero", Made.ExpectedHealth[HeroB], 4);
+			TestEqual("wounded hero", Made.ExpectedHealth[FBattleTargetRef::Unit(HeroA)], 2);
+			TestEqual("healthy hero", Made.ExpectedHealth[FBattleTargetRef::Unit(HeroB)], 4);
 		});
 	});
 }

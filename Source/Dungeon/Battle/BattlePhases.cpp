@@ -169,6 +169,7 @@ void UMonstersIntentPhase::Enter(UBattleSubsystem& Battle)
 	for (AMonsterUnit* Monster : Battle.GetLivingMonsters())
 	{
 		// Снимок строится заново: выбор учитывает позиции после перемещения всех монстров
+		if (Battle.GetFloorInstanceId().IsValid() && Battle.CheckBattleEnd()) { return; }
 		const FBattleSimState Sim = Battle.MakeSimState();
 		const FAIVariant Variant = FMonsterAI::ChooseVariant(Sim, Monster->UnitId, Monster->GetMovePoints(), Monster->GetAbilities(),
 			Monster->GetBehaviorProfile(), /*bAllowMove=*/false, Context, Battle.GetRandom());
@@ -196,6 +197,8 @@ void UMonstersIntentPhase::Enter(UBattleSubsystem& Battle)
 
 void UPlayerTurnPhase::Enter(UBattleSubsystem& Battle)
 {
+	// Warnings must be fixed before any hero/turn notification can trigger player input.
+	Battle.PrepareScheduledSpawns(Battle.GetTurnNumber());
 	for (AHeroUnit* Hero : Battle.GetHeroes())
 	{
 		if (Hero->IsOnField())
@@ -204,7 +207,6 @@ void UPlayerTurnPhase::Enter(UBattleSubsystem& Battle)
 			Battle.OnUnitChanged.Broadcast(Hero);
 		}
 	}
-	Battle.PrepareScheduledSpawns(Battle.GetTurnNumber());
 	Battle.OnTurnStarted.Broadcast(Battle.GetTurnNumber());
 	Battle.RebuildIntentViews();
 	Battle.CheckBattleEnd();

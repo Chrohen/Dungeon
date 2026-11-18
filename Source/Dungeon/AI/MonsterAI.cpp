@@ -1,344 +1,370 @@
-#include "AI/MonsterAI.h"
+﻿#include "AI/MonsterAI.h"
 #include "Abilities/AbilityRules.h"
 #include "Grid/GridPathfinder.h"
 
 namespace
 {
-	// Оценки равны, если отличаются меньше допуска (Plan-2, решение 9)
-	constexpr float ScoreTolerance = 1e-4f;
-
-	// Число значений EGridDirection
-	constexpr int32 DirectionCount = 5;
-
-	// Тайл перемещения и стоимость пути до него
-	struct FMoveTile
+struct FTarget
+{
+	FBattleTargetRef Ref;
+	FIntPoint Pos;
+	int32 HP;
+	bool Hero;
+};
+struct FMove
+{
+	FIntPoint Tile;
+	int32 Cost;
+};
+bool IsHero(const FSimUnit &U)
+{
+	return U.IsOnField() && U.Team == EUnitTeam::Hero;
+}
+bool Protected(const FBattleSimState &S, const FObjectiveObjectState &O)
+{
+	return O.ObjectId == S.Scenario.ProtectedObjectId && O.IsDestructible() && !O.bDestroyed && O.bDamageable &&
+	       O.Health > 0 && S.Scenario.State != EObjectiveState::Completed &&
+	       S.Scenario.State != EObjectiveState::Failed;
+}
+TArray<FTarget> Targets(const FBattleSimState &S)
+{
+	TArray<FTarget> Out;
+	for (const FSimUnit &U : S.Units)
 	{
-		FIntPoint Tile = FIntPoint::ZeroValue;
-		int32 PathCost = 0;
-	};
-
-	bool IsLiveHero(const FSimUnit& Unit)
-	{
-		return Unit.IsOnField() && Unit.Team == EUnitTeam::Hero;
-	}
-
-	// Ожидаемое здоровье героя. Героя нет в контексте - берётся текущее здоровье
-	int32 GetExpectedHealth(const FMonsterAIContext& Context, const FSimUnit& Hero)
-	{
-		const int32* Expected = Context.ExpectedHealth.Find(Hero.UnitId);
-		return FMath::Max(0, Expected != nullptr ? *Expected : Hero.Health);
-	}
-
-	// Расстояние от клетки до ближайшего живого героя или INDEX_NONE, если героев нет
-	int32 GetNearestHeroDistance(const FBattleSimState& S, FIntPoint Tile)
-	{
-		int32 Nearest = INDEX_NONE;
-		for (const FSimUnit& Unit : S.Units)
+		if (IsHero(U))
 		{
-			if (IsLiveHero(Unit))
-			{
-				const int32 Distance = FAbilityRules::Distance(Tile, Unit.Position);
-				Nearest = Nearest == INDEX_NONE ? Distance : FMath::Min(Nearest, Distance);
-			}
-		}
-		return Nearest;
-	}
-
-	// Тайлы перемещения: текущая клетка (стоимость 0), затем конечные клетки поиска пути по строкам.
-	// Порядок фиксирован, чтобы случайный выбор при заданном зерне был воспроизводим
-	void GetMoveTiles(const FBattleSimState& S, const FSimUnit& Monster, int32 MovePoints, bool bAllowMove, TArray<FMoveTile>& Out)
-	{
-		Out.Reset();
-		Out.Add({ Monster.Position, 0 });
-		if (!bAllowMove)
-		{
-			return;
-		}
-
-		FPathQuery Query;
-		Query.Origin = Monster.Position;
-		Query.MovePoints = MovePoints;
-		Query.Team = Monster.Team;
-		const FReachableArea Area = FGridPathfinder::ComputeReachable(S.Grid, Query);
-
-		TArray<FMoveTile> Destinations;
-		for (const TPair<FIntPoint, FPathNode>& Pair : Area.Nodes)
-		{
-			if (Area.IsDestination(Pair.Key))
-			{
-				Destinations.Add({ Pair.Key, Pair.Value.Cost });
-			}
-		}
-		Destinations.Sort([](const FMoveTile& A, const FMoveTile& B)
-		{
-			return A.Tile.Y != B.Tile.Y ? A.Tile.Y < B.Tile.Y : A.Tile.X < B.Tile.X;
-		});
-		Out.Append(Destinations);
-	}
-
-	// Клетки цели, которые рассматривает AI. Для снаряда все клетки одного направления дают одну
-	// точку цели, поэтому берётся ближайшая к монстру допустимая; клетка без направления остаётся
-	void GetCandidateTargets(FIntPoint SourcePos, const FAbilityTargeting& Targeting, const TArray<FIntPoint>& Selectable, TArray<FIntPoint>& Out)
-	{
-		if (Targeting.Trajectory != ETrajectory::Projectile)
-		{
-			Out = Selectable;
-			return;
-		}
-
-		int32 NearestDistance[DirectionCount];
-		for (int32& Distance : NearestDistance)
-		{
-			Distance = MAX_int32;
-		}
-		for (const FIntPoint& Tile : Selectable)
-		{
-			const int32 Dir = static_cast<int32>(FAbilityRules::GetDirection(SourcePos, Tile));
-			NearestDistance[Dir] = FMath::Min(NearestDistance[Dir], FAbilityRules::Distance(SourcePos, Tile));
-		}
-
-		Out.Reset();
-		for (const FIntPoint& Tile : Selectable)
-		{
-			const EGridDirection Direction = FAbilityRules::GetDirection(SourcePos, Tile);
-			if (Direction == EGridDirection::None
-				|| FAbilityRules::Distance(SourcePos, Tile) == NearestDistance[static_cast<int32>(Direction)])
-			{
-				Out.Add(Tile);
-			}
+			Out.Add({FBattleTargetRef::Unit(U.UnitId), U.Position, U.Health, true});
 		}
 	}
-
-	// Индекс лучшего варианта: наибольший Key (равны в пределах допуска), затем меньшая стоимость
-	// пути, затем случайный среди оставшихся в порядке перебора. Keys не пуст
-	int32 SelectBest(const TArray<float>& Keys, const TArray<int32>& PathCosts, FRandomStream& Random)
+	for (const FObjectiveObjectState &O : S.Objects)
 	{
-		float MaxKey = Keys[0];
-		for (const float Key : Keys)
+		if (Protected(S, O))
 		{
-			MaxKey = FMath::Max(MaxKey, Key);
+			Out.Add({FBattleTargetRef::Object(O.ObjectId), O.Position, O.Health, false});
 		}
-
-		int32 MinCost = MAX_int32;
-		for (int32 Index = 0; Index < Keys.Num(); ++Index)
-		{
-			if (FMath::IsNearlyEqual(Keys[Index], MaxKey, ScoreTolerance))
-			{
-				MinCost = FMath::Min(MinCost, PathCosts[Index]);
-			}
-		}
-
-		TArray<int32> Best;
-		for (int32 Index = 0; Index < Keys.Num(); ++Index)
-		{
-			if (FMath::IsNearlyEqual(Keys[Index], MaxKey, ScoreTolerance) && PathCosts[Index] == MinCost)
-			{
-				Best.Add(Index);
-			}
-		}
-		return Best.Num() == 1 ? Best[0] : Best[Random.RandRange(0, Best.Num() - 1)];
 	}
-
-	// Считает bAttacking, bSafe и Score варианта. Local - снимок с монстром на тайле перемещения
-	// до применения способности, HeroDistance - расстояние до ближайшего живого героя в нём
-	void Evaluate(const FBattleSimState& Local, int32 HeroDistance, const FMonsterBehaviorProfile& Profile,
-		const FMonsterAIContext& Context, FAIVariant& Variant)
+	return Out;
+}
+int32 Expected(const FMonsterAIContext &C, const FTarget &T)
+{
+	const int32 *HP = C.ExpectedHealth.Find(T.Ref);
+	return FMath::Max(0, HP ? *HP : T.HP);
+}
+int32 Distance(const FBattleSimState &S, FIntPoint Pos, const FMonsterBehaviorProfile &P, const FMonsterAIContext &C)
+{
+	int32 Primary = MAX_int32, Other = MAX_int32;
+	for (const FTarget &T : Targets(S))
 	{
-		int32 Damage = 0;
-		int32 Kills = 0;
-		Variant.bAttacking = false;
-		for (const FSimUnit& Unit : Local.Units)
+		if (Expected(C, T) <= 0)
 		{
-			if (!IsLiveHero(Unit))
-			{
-				continue;
-			}
-			const int32 Dealt = Variant.Outcome.GetDamageTo(Unit.UnitId);
-			const int32 Expected = GetExpectedHealth(Context, Unit);
-			Variant.bAttacking |= Dealt > 0;
-			Damage += FMath::Min(Dealt, Expected);
-			Kills += (Expected > 0 && Dealt >= Expected) ? 1 : 0;
+			continue;
 		}
-
-		// Безопасный: способность не наносит урон монстрам (включая себя и столкновения),
-		// а тайл не в области намерений предыдущих монстров
-		Variant.bSafe = !Context.DangerTiles.Contains(Variant.MoveTile);
-		for (const FAbilityEvent& Event : Variant.Outcome.Events)
+		int32 &D = T.Hero == (P.PrimaryTarget == EAIPrimaryTarget::Hero) ? Primary : Other;
+		D = FMath::Min(D, FAbilityRules::Distance(Pos, T.Pos));
+	}
+	return Primary != MAX_int32 ? Primary : Other;
+}
+TArray<FMove> Moves(const FBattleSimState &S, const FSimUnit &U, int32 Budget, bool Allow)
+{
+	TArray<FMove> Out;
+	Out.Add({U.Position, 0});
+	if (!Allow)
+	{
+		return Out;
+	}
+	FPathQuery Q;
+	Q.Origin = U.Position;
+	Q.Team = U.Team;
+	Q.MovePoints = Budget;
+	const FReachableArea Area = FGridPathfinder::ComputeReachable(S.Grid, Q);
+	TArray<FMove> Dest;
+	for (const auto &Pair : Area.Nodes)
+	{
+		if (Area.IsDestination(Pair.Key))
 		{
-			if (Event.Type == EAbilityEventType::Damage && Event.GetTarget().Kind == EBattleTargetKind::Unit)
+			Dest.Add({Pair.Key, Pair.Value.Cost});
+		}
+	}
+	Dest.Sort([](const FMove &A, const FMove &B)
+	          { return A.Tile.Y != B.Tile.Y ? A.Tile.Y < B.Tile.Y : A.Tile.X < B.Tile.X; });
+	Out.Append(Dest);
+	return Out;
+}
+void Evaluate(const FBattleSimState &S, const FMonsterBehaviorProfile &P, const FMonsterAIContext &C, FAIVariant &V)
+{
+	V.Score = 0;
+	V.bAttacking = false;
+	V.bSafe = !C.DangerTiles.Contains(V.MoveTile);
+	for (const FTarget &T : Targets(S))
+	{
+		const int32 Damage = V.Outcome.GetDamageTo(T.Ref), HP = Expected(C, T);
+		if (HP <= 0 || Damage <= 0)
+		{
+			continue;
+		}
+		V.bAttacking = true;
+		float Multiplier = 1.f;
+		if (T.Hero)
+		{
+			for (const FObjectiveObjectState &O : S.Objects)
 			{
-				const FSimUnit* Victim = Local.FindUnit(Event.GetTarget().Id);
-				if (Victim != nullptr && Victim->Team == EUnitTeam::Monster)
+				if (Protected(S, O) && FAbilityRules::Distance(T.Pos, O.Position) == 1)
 				{
-					Variant.bSafe = false;
+					Multiplier = P.AdjacencyMultiplier;
 					break;
 				}
 			}
 		}
-
-		Variant.Score = Damage * Profile.DamageWeight + Kills * Profile.KillWeight
-			- FMath::Abs(HeroDistance - Profile.PreferredDistance) * Profile.DistanceWeight;
+		V.Score += FMath::Min(Damage, HP) * (T.Hero ? P.DamageWeight * Multiplier : P.ObjectDamageWeight);
+		if (Damage >= HP)
+		{
+			V.Score += T.Hero ? P.KillWeight : P.ObjectKillWeight;
+		}
+	}
+	for (const FSimUnit &U : S.Units)
+	{
+		if (U.Team == EUnitTeam::Monster && V.Outcome.GetDamageTo(FBattleTargetRef::Unit(U.UnitId)) > 0)
+		{
+			V.bSafe = false;
+		}
+	}
+	const int32 D = Distance(S, V.MoveTile, P, C);
+	if (D != MAX_int32)
+	{
+		V.Score -= FMath::Abs(D - P.PreferredDistance) * P.DistanceWeight;
 	}
 }
-
-FAIVariant FMonsterAI::ChooseVariant(const FBattleSimState& S, int32 MonsterId, int32 MovePoints,
-	const TArray<FUnitAbilityState>& Abilities, const FMonsterBehaviorProfile& Profile, bool bAllowMove,
-	const FMonsterAIContext& Context, FRandomStream& Random)
+TArray<FAIVariant> Attacks(const FBattleSimState &S, int32 Id, const FMove &Move,
+                           const TArray<FUnitAbilityState> &Abilities, const FMonsterBehaviorProfile &P,
+                           const FMonsterAIContext &C)
 {
-	const FSimUnit* Monster = S.FindUnit(MonsterId);
-	if (Monster == nullptr || !Monster->bAlive)
+	TArray<FAIVariant> Out;
+	for (int32 I = 0; I < Abilities.Num(); ++I)
 	{
-		return FAIVariant();
-	}
-	const FIntPoint Origin = Monster->Position;
-
-	// Вариант "текущая клетка, без способности": ожидание, а без героев и без атаки в фазе намерений - нет намерения
-	FAIVariant Idle;
-	Idle.MoveTile = Origin;
-	Idle.bSafe = !Context.DangerTiles.Contains(Origin);
-	if (GetNearestHeroDistance(S, Origin) == INDEX_NONE)
-	{
-		return Idle;
-	}
-
-	TArray<FMoveTile> MoveTiles;
-	GetMoveTiles(S, *Monster, MovePoints, bAllowMove, MoveTiles);
-
-	TArray<FAIVariant> Attacking;
-	// Кандидаты на движение к героям: ключ - минус отклонение от предпочтительной дистанции
-	TArray<FMoveTile> MoveCandidates;
-	TArray<float> MoveKeys;
-	TArray<int32> MoveCosts;
-
-	for (const FMoveTile& Move : MoveTiles)
-	{
-		FBattleSimState Local = S;
-		if (Move.Tile != Origin && !Local.MoveUnit(MonsterId, Move.Tile))
+		const FUnitAbilityState &A = Abilities[I];
+		if (!A.IsReady())
 		{
 			continue;
 		}
-
-		const int32 HeroDistance = GetNearestHeroDistance(Local, Move.Tile);
-		MoveCandidates.Add(Move);
-		MoveKeys.Add(-static_cast<float>(FMath::Abs(HeroDistance - Profile.PreferredDistance)));
-		MoveCosts.Add(Move.PathCost);
-
-		for (int32 AbilityIndex = 0; AbilityIndex < Abilities.Num(); ++AbilityIndex)
+		TArray<FIntPoint> Selectable;
+		FAbilityRules::GetSelectableTiles(S, Id, A.Ability, Selectable);
+		int32 Nearest[5] = {MAX_int32, MAX_int32, MAX_int32, MAX_int32, MAX_int32};
+		for (const FIntPoint &Tile : Selectable)
 		{
-			const FUnitAbilityState& State = Abilities[AbilityIndex];
-			if (!State.IsReady())
+			const int32 Dir = static_cast<int32>(FAbilityRules::GetDirection(Move.Tile, Tile));
+			Nearest[Dir] = FMath::Min(Nearest[Dir], FAbilityRules::Distance(Move.Tile, Tile));
+		}
+		for (const FIntPoint &Tile : Selectable)
+		{
+			const EGridDirection Dir = FAbilityRules::GetDirection(Move.Tile, Tile);
+			if (A.Ability.Targeting.Trajectory == ETrajectory::Projectile && Dir != EGridDirection::None &&
+			    FAbilityRules::Distance(Move.Tile, Tile) != Nearest[static_cast<int32>(Dir)])
 			{
 				continue;
 			}
-
-			TArray<FIntPoint> Selectable;
-			FAbilityRules::GetSelectableTiles(Local, MonsterId, State.Ability, Selectable);
-			TArray<FIntPoint> Targets;
-			GetCandidateTargets(Move.Tile, State.Ability.Targeting, Selectable, Targets);
-
-			for (const FIntPoint& Target : Targets)
+			FAbilityCast Cast;
+			if (!FAbilityRules::MakeCast(S, Id, A.Ability, Tile, Cast))
 			{
-				FAIVariant Variant;
-				Variant.MoveTile = Move.Tile;
-				Variant.PathCost = Move.PathCost;
-				Variant.AbilityIndex = AbilityIndex;
-				Variant.SelectedTile = Target;
+				continue;
+			}
+			FAIVariant V;
+			V.MoveTile = Move.Tile;
+			V.PathCost = Move.Cost;
+			V.AbilityIndex = I;
+			V.SelectedTile = Tile;
+			FBattleSimState Simulation = S;
+			FAbilityRules::Simulate(Simulation, A.Ability, Cast, V.Outcome, false);
+			Evaluate(S, P, C, V);
+			if (V.bAttacking)
+			{
+				Out.Add(MoveTemp(V));
+			}
+		}
+	}
+	return Out;
+}
+} // namespace
 
-				FAbilityCast Cast;
-				if (!FAbilityRules::MakeCast(Local, MonsterId, State.Ability, Target, Cast)
-					|| !FAbilityRules::Preview(Local, State.Ability, Cast, Variant.Outcome, false))
+FAIVariant FMonsterAI::ChooseVariant(const FBattleSimState &S, int32 MonsterId, int32 MovePoints,
+                                     const TArray<FUnitAbilityState> &Abilities, const FMonsterBehaviorProfile &Profile,
+                                     bool bAllowMove, const FMonsterAIContext &Context, FRandomStream &Random)
+{
+	FAIVariant Idle;
+	const FSimUnit *Monster = S.FindUnit(MonsterId);
+	if (!Monster || !Monster->IsOnField())
+	{
+		return Idle;
+	}
+	Idle.MoveTile = Monster->Position;
+	Idle.bSafe = !Context.DangerTiles.Contains(Idle.MoveTile);
+	if (!S.Units.ContainsByPredicate([](const FSimUnit &U) { return IsHero(U); }))
+	{
+		return Idle;
+	}
+	const TArray<FMove> Available = Moves(S, *Monster, MovePoints, bAllowMove);
+	TArray<FAIVariant> Variants;
+	for (const FMove &Move : Available)
+	{
+		FBattleSimState Local = S;
+		if (Move.Tile != Monster->Position && !Local.MoveUnit(MonsterId, Move.Tile))
+		{
+			continue;
+		}
+		Variants.Append(Attacks(Local, MonsterId, Move, Abilities, Profile, Context));
+	}
+	if (!Variants.IsEmpty())
+	{
+		const bool Safe = Variants.ContainsByPredicate([](const FAIVariant &V) { return V.bSafe; });
+		float MaxScore = -MAX_flt;
+		for (const FAIVariant &V : Variants)
+		{
+			if (!Safe || V.bSafe)
+			{
+				MaxScore = FMath::Max(MaxScore, V.Score);
+			}
+		}
+		int32 MinCost = MAX_int32;
+		for (const FAIVariant &V : Variants)
+		{
+			if ((!Safe || V.bSafe) && FMath::IsNearlyEqual(V.Score, MaxScore, 1e-4f))
+			{
+				MinCost = FMath::Min(MinCost, V.PathCost);
+			}
+		}
+		TArray<int32> Best;
+		for (int32 I = 0; I < Variants.Num(); ++I)
+		{
+			const FAIVariant &V = Variants[I];
+			if ((!Safe || V.bSafe) && FMath::IsNearlyEqual(V.Score, MaxScore, 1e-4f) && V.PathCost == MinCost)
+			{
+				Best.Add(I);
+			}
+		}
+		return MoveTemp(Variants[Best.Num() == 1 ? Best[0] : Best[Random.RandRange(0, Best.Num() - 1)]]);
+	}
+	if (!bAllowMove)
+	{
+		return Idle;
+	}
+	// Full reachable search: attack positions can lie beyond the current movement budget.
+	TArray<FIntPoint> PrimaryGoals, OtherGoals;
+	for (const FMove &Future : Moves(S, *Monster, MAX_int32, true))
+	{
+		FBattleSimState Local = S;
+		if (Future.Tile != Monster->Position && !Local.MoveUnit(MonsterId, Future.Tile))
+		{
+			continue;
+		}
+		bool Primary = false, Other = false;
+		for (const FAIVariant &V : Attacks(Local, MonsterId, Future, Abilities, Profile, Context))
+		{
+			for (const FTarget &T : Targets(Local))
+			{
+				if (Expected(Context, T) <= 0 || V.Outcome.GetDamageTo(T.Ref) <= 0)
 				{
 					continue;
 				}
-
-				Evaluate(Local, HeroDistance, Profile, Context, Variant);
-				if (Variant.bAttacking)
+				if (T.Hero == (Profile.PrimaryTarget == EAIPrimaryTarget::Hero))
 				{
-					Attacking.Add(MoveTemp(Variant));
+					Primary = true;
+				}
+				else
+				{
+					Other = true;
 				}
 			}
 		}
-	}
-
-	// Атакующие варианты: сначала безопасные, если их нет - все
-	if (Attacking.Num() > 0)
-	{
-		TArray<int32> Candidates;
-		for (int32 Index = 0; Index < Attacking.Num(); ++Index)
+		if (Primary)
 		{
-			if (Attacking[Index].bSafe)
+			PrimaryGoals.Add(Future.Tile);
+		}
+		if (Other)
+		{
+			OtherGoals.Add(Future.Tile);
+		}
+	}
+	const TArray<FIntPoint> &Goals = PrimaryGoals.IsEmpty() ? OtherGoals : PrimaryGoals;
+	if (Goals.IsEmpty())
+	{
+		return Idle;
+	}
+	int32 BestRemaining = MAX_int32, BestDeviation = MAX_int32, BestCost = MAX_int32;
+	TArray<int32> Best;
+	for (int32 I = 0; I < Available.Num(); ++I)
+	{
+		const FMove &Move = Available[I];
+		FBattleSimState Local = S;
+		if (Move.Tile != Monster->Position && !Local.MoveUnit(MonsterId, Move.Tile))
+		{
+			continue;
+		}
+		FPathQuery Q;
+		Q.Origin = Move.Tile;
+		Q.Team = Monster->Team;
+		Q.MovePoints = MAX_int32;
+		const FReachableArea Area = FGridPathfinder::ComputeReachable(Local.Grid, Q);
+		int32 Remaining = MAX_int32;
+		for (const FIntPoint &Goal : Goals)
+		{
+			if (const FPathNode *N = Area.Nodes.Find(Goal))
 			{
-				Candidates.Add(Index);
+				Remaining = FMath::Min(Remaining, N->Cost);
 			}
 		}
-		if (Candidates.IsEmpty())
+		if (Remaining == MAX_int32)
 		{
-			for (int32 Index = 0; Index < Attacking.Num(); ++Index)
-			{
-				Candidates.Add(Index);
-			}
+			continue;
 		}
-
-		TArray<float> Keys;
-		TArray<int32> Costs;
-		for (const int32 Index : Candidates)
+		const int32 D = Distance(Local, Move.Tile, Profile, Context),
+		            Deviation = D == MAX_int32 ? MAX_int32 : FMath::Abs(D - Profile.PreferredDistance);
+		if (Remaining < BestRemaining ||
+		    (Remaining == BestRemaining &&
+		     (Deviation < BestDeviation || (Deviation == BestDeviation && Move.Cost < BestCost))))
 		{
-			Keys.Add(Attacking[Index].Score);
-			Costs.Add(Attacking[Index].PathCost);
+			Best.Reset();
+			BestRemaining = Remaining;
+			BestDeviation = Deviation;
+			BestCost = Move.Cost;
 		}
-		return MoveTemp(Attacking[Candidates[SelectBest(Keys, Costs, Random)]]);
+		if (Remaining == BestRemaining && Deviation == BestDeviation && Move.Cost == BestCost)
+		{
+			Best.Add(I);
+		}
 	}
-
-	// Движение к героям: ближе всего к предпочтительной дистанции, текущая клетка выигрывает ничью по стоимости пути
-	if (bAllowMove && MoveCandidates.Num() > 0)
+	if (!Best.IsEmpty())
 	{
-		const int32 Best = SelectBest(MoveKeys, MoveCosts, Random);
-		FAIVariant Variant;
-		Variant.MoveTile = MoveCandidates[Best].Tile;
-		Variant.PathCost = MoveCandidates[Best].PathCost;
-		Variant.Score = MoveKeys[Best] * Profile.DistanceWeight;
-		Variant.bSafe = !Context.DangerTiles.Contains(Variant.MoveTile);
-		return Variant;
+		const FMove &Move = Available[Best.Num() == 1 ? Best[0] : Best[Random.RandRange(0, Best.Num() - 1)]];
+		Idle.MoveTile = Move.Tile;
+		Idle.PathCost = Move.Cost;
+		Idle.bSafe = !Context.DangerTiles.Contains(Move.Tile);
 	}
-
 	return Idle;
 }
-
-void FMonsterAI::RegisterChoice(const FBattleSimState& S, const FAIVariant& Variant, FMonsterAIContext& Context)
+void FMonsterAI::RegisterChoice(const FBattleSimState &S, const FAIVariant &Variant, FMonsterAIContext &Context)
 {
 	if (!Variant.bAttacking)
 	{
 		return;
 	}
-
-	for (const FIntPoint& Tile : Variant.Outcome.Cast.Area.GetAllTiles())
+	for (const FIntPoint &Tile : Variant.Outcome.Cast.Area.GetAllTiles())
 	{
 		Context.DangerTiles.Add(Tile);
 	}
-
-	for (const FSimUnit& Unit : S.Units)
+	for (const FTarget &T : Targets(S))
 	{
-		if (!IsLiveHero(Unit))
-		{
-			continue;
-		}
-		const int32 Damage = Variant.Outcome.GetDamageTo(Unit.UnitId);
+		const int32 Damage = Variant.Outcome.GetDamageTo(T.Ref);
 		if (Damage > 0)
 		{
-			Context.ExpectedHealth.Add(Unit.UnitId, FMath::Max(0, GetExpectedHealth(Context, Unit) - Damage));
+			Context.ExpectedHealth.Add(T.Ref, FMath::Max(0, Expected(Context, T) - Damage));
 		}
 	}
 }
-
-FMonsterAIContext FMonsterAI::MakeContext(const FBattleSimState& S)
+FMonsterAIContext FMonsterAI::MakeContext(const FBattleSimState &S)
 {
-	FMonsterAIContext Context;
-	for (const FSimUnit& Unit : S.Units)
+	FMonsterAIContext C;
+	for (const FTarget &T : Targets(S))
 	{
-		if (IsLiveHero(Unit))
-		{
-			Context.ExpectedHealth.Add(Unit.UnitId, Unit.Health);
-		}
+		C.ExpectedHealth.Add(T.Ref, T.HP);
 	}
-	return Context;
+	return C;
 }

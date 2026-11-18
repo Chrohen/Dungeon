@@ -19,10 +19,10 @@ public:
 		const FMonsterAIContext& Context, FRandomStream& Random);
 
 	// Добавляет выбор монстра в контекст для следующих монстров: тайлы области действия попадают
-	// в DangerTiles, урон по героям вычитается из ExpectedHealth (не ниже 0). Неатакующие
+	// в DangerTiles, урон по героям/объектам вычитается из типизированного ExpectedHealth (не ниже 0). Неатакующие
 	// варианты контекст не меняют
 	static void RegisterChoice(const FBattleSimState& S, const FAIVariant& Variant, FMonsterAIContext& Context);
 
-	// Пустой контекст: ExpectedHealth - текущее здоровье живых героев
+	// Новый контекст каждой фазы: HP героев на поле и активных защищаемых объектов.
 	static FMonsterAIContext MakeContext(const FBattleSimState& S);
 };
