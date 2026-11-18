@@ -7,6 +7,7 @@
 #include "AI/MonsterAITypes.h"
 #include "Battle/BattleTypes.h"
 #include "Battle/BattleState.h"
+#include "Expedition/FloorResult.h"
 #include "BattleSubsystem.generated.h"
 
 class ADungeonGridActor;
@@ -36,6 +37,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnBattleIntentsChanged);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBattleEnded, EBattleResult, Result);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBattleObjectChanged, int32, ObjectId);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnBattleScenarioChanged);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBattleHeroEvacuated, AHeroUnit*, Hero);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnFloorTransitionRequested, EFloorTransitionRequest, Destination);
 
 // Центр логики боя. Создаётся только в игровых мирах (Game и PIE)
 UCLASS()
@@ -62,6 +65,12 @@ public:
 	const TArray<FPendingSpawn>& GetPendingSpawns() const { return PendingSpawns; }
 	const TMap<FIntPoint, int32>& GetSpawnReservations() const { return SpawnReservations; }
 	EBattleActionResult CanInteract(const ADungeonUnit* Hero, int32 ObjectId) const;
+	bool IsUnitOnField(const ADungeonUnit* Unit) const;
+	EBattleActionResult ValidateHeroAction(const ADungeonUnit* Unit) const;
+	const FEvacuationState& GetEvacuationState() const { return Evacuation; }
+	EEvacuationDirection GetEvacuationDirectionAt(FIntPoint Tile) const;
+	EBattleActionResult BuildEvacuationConfirmation(const ADungeonUnit* Unit, EEvacuationDirection Direction, FEvacuationConfirmation& Out) const;
+	EBattleActionResult CanEvacuate(const ADungeonUnit* Unit, EEvacuationDirection Direction, bool bConfirmed, const FEvacuationConfirmation& Confirmation) const;
 
 	// Enable disk writes for this world. Test worlds do not save by default.
 	void ConfigureAutoSave(const FString& SlotName, bool bEnabled);
@@ -92,8 +101,8 @@ public:
 	// (None, Finished), ничего не делает
 	void AdvancePhase();
 
-	// Нет живых героев - Defeat. Только legacy без сценария автоматически завершается зачисткой.
-	// В сценарии выполнение задачи открывает выход; герои ещё должны эвакуироваться.
+	// TD 6.6: нет живых на поле или в эвакуации - Defeat; только эвакуированные - Victory (Forward) / Retreat.
+	// Пока живой герой остаётся на поле, сценарий продолжается. Только legacy завершается зачисткой.
 	// Возвращает true, если бой завершён или завершается. Вызывает TryExecute после каждого успешного действия
 	bool CheckBattleEnd();
 
@@ -137,6 +146,12 @@ public:
 	int32 GetCurrentWave() const { return CurrentWave; }
 	int32 GetTotalWaves() const { return TotalWaves; }
 	EBattleResult GetResult() const { return Result; }
+	const FFloorResult* GetFloorResult() const { return FloorResult.IsFinalized() ? &FloorResult : nullptr; }
+	int64 GetFloorExperienceSixths() const { return FloorExperienceSixths; }
+	EFloorPhase GetFloorPhase() const { return FloorPhase; }
+	EFloorTransitionRequest GetFloorTransitionRequest() const { return FloorTransitionRequest; }
+	bool BeginFloorTransition();
+	bool RequestFloorTransition(EFloorTransitionRequest Destination);
 
 	ADungeonGridActor* GetGrid() const { return Grid; }
 	const TArray<TObjectPtr<ADungeonUnit>>& GetUnits() const { return Units; }
@@ -202,6 +217,10 @@ public:
 	FOnBattleObjectChanged OnObjectDestroyed;
 	UPROPERTY(BlueprintAssignable)
 	FOnBattleScenarioChanged OnScenarioChanged;
+	UPROPERTY(BlueprintAssignable)
+	FOnBattleHeroEvacuated OnHeroEvacuated;
+	UPROPERTY(BlueprintAssignable)
+	FOnFloorTransitionRequested OnFloorTransitionRequested;
 
 private:
 	void ResetBattleState(UBattlefieldConfig* InConfig, ADungeonGridActor* InGrid);
@@ -211,6 +230,12 @@ private:
 	bool bAutoSaveEnabled = false;
 	bool bRestoringSave = false;
 	bool bApplyingAction = false;
+	bool bActionEffectsComplete = false;
+	bool bCheckingBattleEnd = false;
+	bool bNotifyingBattleEnd = false;
+	void FreezeFloorResult();
+	void PublishBattleEnd();
+	static FFloorResult MakeSavedFloorResult(const UDungeonSaveGame& Save);
 
 	// Закрытые методы и поля меняют служебное состояние боя: их вызывают только фазы и действия
 	friend class UPreparationPhase;
@@ -224,6 +249,7 @@ private:
 	friend class UUseAbilityAction;
 	friend class UResolveIntentAction;
 	friend class UInteractAction;
+	friend class UEvacuateAction;
 
 	// Цикл переходов без рекурсии: SetPhase(Next), затем, пока стоит bTransitionPending или bFinishPending,
 	// переходит к следующей фазе или завершает бой
@@ -232,7 +258,7 @@ private:
 	// Один переход: Exit текущей фазы, смена CurrentPhase, Enter новой, OnPhaseChanged
 	void SetPhase(EBattlePhase Next);
 
-	// Завершение боя: Result, ClearAllIntents, Finished и OnBattleEnded. Внутри цикла переходов
+	// Завершение боя: Result, неизменяемый FloorResult, ClearAllIntents, Finished и OnBattleEnded. Внутри цикла переходов
 	// завершение откладывается флагом bFinishPending. Вызывается только из CheckBattleEnd
 	void FinishBattle(EBattleResult InResult);
 
@@ -246,6 +272,7 @@ private:
 	void CompleteScenarioIntentPhase();
 	void RefreshScenario();
 	void InteractInternal(ADungeonUnit* Hero, int32 ObjectId);
+	void EvacuateInternal(ADungeonUnit* Hero, EEvacuationDirection Direction);
 
 	// Применяет события результата к бою по порядку (Damage, Heal, Push, SourceMove, Death)
 	void ApplyOutcome(const FAbilityOutcome& Outcome);
@@ -291,6 +318,11 @@ private:
 	FEvacuationState Evacuation;
 	UPROPERTY()
 	FGuid FloorInstanceId;
+	UPROPERTY()
+	FFloorResult FloorResult;
+	int64 FloorExperienceSixths = 0;
+	EFloorPhase FloorPhase = EFloorPhase::Battle;
+	EFloorTransitionRequest FloorTransitionRequest = EFloorTransitionRequest::None;
 	UPROPERTY()
 	TArray<FPendingSpawn> PendingSpawns;
 	UPROPERTY()

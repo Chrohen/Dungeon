@@ -22,6 +22,7 @@ EBattleActionResult UMoveAction::CanExecute(const UBattleSubsystem& Battle) cons
 	{
 		return EBattleActionResult::NotPlayerUnit;
 	}
+	if (!Battle.IsUnitOnField(Unit)) { return EBattleActionResult::InvalidPresence; }
 	if (!Unit->CanMove())
 	{
 		return EBattleActionResult::AlreadyMoved;

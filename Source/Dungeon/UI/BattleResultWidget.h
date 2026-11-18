@@ -4,6 +4,7 @@
 #include "Blueprint/UserWidget.h"
 #include "Battle/BattleTypes.h"
 #include "UI/UITypes.h"
+#include "Expedition/FloorResult.h"
 #include "BattleResultWidget.generated.h"
 
 class UButton;
@@ -20,6 +21,8 @@ class DUNGEON_API UBattleResultWidget : public UUserWidget
 public:
 	// Открывает экран Rewards (победа) или Defeat (поражение). None скрывает окно
 	void ShowResult(EBattleResult Result);
+	void ShowFloorResult(const FFloorResult& Result, EFloorPhase Phase, EFloorTransitionRequest Request);
+	static FText MakeFloorSummary(const FFloorResult& Result);
 
 	// Скрывает окно
 	void Hide();
@@ -40,6 +43,9 @@ private:
 
 	// Решение 13: GetWorld()->GetAuthGameMode<ADungeonBattleGameMode>()->RestartBattle(). Без GameMode - предупреждение
 	void RestartBattle();
+	UPROPERTY(Transient)
+	FFloorResult FrozenResult;
+	EFloorTransitionRequest TransitionRequest = EFloorTransitionRequest::None;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> TitleText;

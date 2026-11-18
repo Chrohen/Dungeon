@@ -67,6 +67,11 @@ public:
 
 	UFUNCTION()
 	void HandleBattleEnded(EBattleResult Result);
+	UFUNCTION()
+	void HandleHeroEvacuated(AHeroUnit* Hero);
+	TFunction<void(AHeroUnit*)> EvacuationHook;
+	TFunction<void(EBattleResult)> EndHook;
+	TFunction<void(ADungeonUnit*)> UnitChangedHook;
 
 	// Вызывается из HandlePhaseChanged с новой фазой, когда CurrentPhase уже равна ей. Так тест выполняет
 	// действие в нужной фазе (например, ResolveIntents), которая проходит мгновенно

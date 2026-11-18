@@ -51,7 +51,30 @@ enum class EBattleActionResult : uint8
 	InvalidEvacuationZone,
 	InvalidEvacuationDirection,
 	LockedAbilitySlot,
-	InvalidUseOptions
+	InvalidUseOptions,
+	ConfirmationRequired,
+	InvalidConfirmation
+};
+
+// Read-only confirmation data. It is validated again by the first evacuation action.
+USTRUCT(BlueprintType)
+struct FEvacuationConfirmation
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly)
+	FGuid FloorInstanceId;
+	UPROPERTY(BlueprintReadOnly)
+	FGuid HeroId;
+	UPROPERTY(BlueprintReadOnly)
+	EEvacuationDirection Direction = EEvacuationDirection::None;
+	UPROPERTY(BlueprintReadOnly)
+	int32 Round = 0;
+	UPROPERTY(BlueprintReadOnly)
+	FIntPoint Tile = FIntPoint::ZeroValue;
+	UPROPERTY(BlueprintReadOnly)
+	TArray<FGuid> RemainingHeroIds;
+	UPROPERTY(BlueprintReadOnly)
+	bool bRetainsMainReward = false;
 };
 
 // Стартовая позиция героя (//CURRENT-STAGE)

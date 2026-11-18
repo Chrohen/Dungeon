@@ -5,22 +5,8 @@
 
 EBattleActionResult UUseAbilityAction::CanExecute(const UBattleSubsystem& Battle) const
 {
-	if (Battle.GetGrid() == nullptr || !Battle.IsPlayerTurn())
-	{
-		return EBattleActionResult::InvalidPhase;
-	}
-	if (!IsValid(Unit) || !Unit->IsAlive())
-	{
-		return EBattleActionResult::InvalidUnit;
-	}
-	if (Unit->Team != EUnitTeam::Hero)
-	{
-		return EBattleActionResult::NotPlayerUnit;
-	}
-	if (!Unit->CanAct())
-	{
-		return EBattleActionResult::AlreadyActed;
-	}
+	const EBattleActionResult Check = Battle.ValidateHeroAction(Unit);
+	if (Check != EBattleActionResult::Success) { return Check; }
 	if (!Unit->GetAbilities().IsValidIndex(AbilityIndex))
 	{
 		return EBattleActionResult::InvalidAbility;

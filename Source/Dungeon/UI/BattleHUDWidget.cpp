@@ -4,6 +4,7 @@
 #include "Components/TextBlock.h"
 #include "Input/BattleSelectionComponent.h"
 #include "UI/BattleResultWidget.h"
+#include "UI/BattleActionPanelWidget.h"
 #include "UI/HeroPanelWidget.h"
 #include "UI/SquadPanelWidget.h"
 #include "UI/UIUtils.h"
@@ -14,6 +15,11 @@
 void UBattleHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	if (GetOwningPlayer() != nullptr && ActionPanel == nullptr)
+	{
+		ActionPanel = CreateWidget<UBattleActionPanelWidget>(GetOwningPlayer());
+		if (ActionPanel != nullptr) { ActionPanel->AddToViewport(20); }
+	}
 
 	UBattleSubsystem* Battle = DungeonUI::GetBattle(*this);
 	if (Battle == nullptr)
@@ -53,6 +59,7 @@ void UBattleHUDWidget::NativeConstruct()
 
 void UBattleHUDWidget::NativeDestruct()
 {
+	if (ActionPanel != nullptr) { ActionPanel->RemoveFromParent(); ActionPanel = nullptr; }
 	if (UBattleSubsystem* Battle = BoundBattle.Get())
 	{
 		Battle->OnBattleStarted.RemoveDynamic(this, &UBattleHUDWidget::OnBattleStarted);

@@ -9,6 +9,7 @@
 class AHeroUnit;
 class ADungeonUnit;
 class UBattleResultWidget;
+class UBattleActionPanelWidget;
 class UBattleSelectionComponent;
 class UBattleSubsystem;
 class UButton;
@@ -29,6 +30,8 @@ protected:
 	virtual void NativeDestruct() override;
 
 private:
+	UPROPERTY(Transient)
+	TObjectPtr<UBattleActionPanelWidget> ActionPanel;
 	UFUNCTION()
 	void OnEndTurnClicked();
 

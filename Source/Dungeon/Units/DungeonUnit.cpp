@@ -51,6 +51,7 @@ void ADungeonUnit::InitializeUnit(UUnitDefinition* Def, FIntPoint Coord, int32 I
 
 	Health = GetMaxHealth();
 	bAlive = true;
+	Presence = EHeroBattlePresence::OnField;
 	Level = Def != nullptr ? Def->Level : 1;
 
 	Abilities.Reset();
@@ -81,12 +82,12 @@ int32 ADungeonUnit::GetMaxHealth() const
 
 bool ADungeonUnit::CanMove() const
 {
-	return IsAlive() && !TurnState.bHasMoved;
+	return IsOnField() && !TurnState.bHasMoved;
 }
 
 bool ADungeonUnit::CanAct() const
 {
-	return IsAlive() && !TurnState.bHasActed;
+	return IsOnField() && !TurnState.bHasActed;
 }
 
 void ADungeonUnit::ResetTurnState()
@@ -122,6 +123,17 @@ void ADungeonUnit::SetHealth(int32 NewHealth)
 void ADungeonUnit::MarkDead()
 {
 	bAlive = false;
+	Presence = EHeroBattlePresence::Dead;
+	SetActorHiddenInGame(true);
+	Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RefreshVisuals();
+}
+
+void ADungeonUnit::MarkEvacuated()
+{
+	if (Team != EUnitTeam::Hero || !bAlive) { return; }
+	Presence = EHeroBattlePresence::Evacuated;
+	SetSelected(false);
 	SetActorHiddenInGame(true);
 	Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	RefreshVisuals();

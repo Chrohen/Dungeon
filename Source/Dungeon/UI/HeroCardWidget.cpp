@@ -42,7 +42,11 @@ void UHeroCardWidget::Refresh()
 
 	// Погибший затемнён и перечёркнут, кнопка неактивна
 	DeadOverlay->SetVisibility(Unit->IsAlive() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	SelectButton->SetIsEnabled(Unit->IsAlive());
+	SelectButton->SetIsEnabled(Unit->IsOnField());
+	if (Unit->Presence == EHeroBattlePresence::Evacuated)
+	{
+		NameText->SetText(FText::Format(NSLOCTEXT("HeroCard", "Evacuated", "{0} — эвакуирован"), Unit->GetDisplayName()));
+	}
 }
 
 void UHeroCardWidget::SetSelected(bool bSelected)
@@ -53,7 +57,7 @@ void UHeroCardWidget::SetSelected(bool bSelected)
 void UHeroCardWidget::OnSelectClicked()
 {
 	AHeroUnit* Unit = Hero.Get();
-	if (Unit == nullptr || !Unit->IsAlive())
+	if (Unit == nullptr || !Unit->IsOnField())
 	{
 		return;
 	}

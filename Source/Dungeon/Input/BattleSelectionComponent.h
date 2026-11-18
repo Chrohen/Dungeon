@@ -36,7 +36,7 @@ public:
 	// Aiming: если Target.Tile в CachedTargetable, TryExecute(UUseAbilityAction); при Success - ExitAiming
 	void HandleConfirm(const FCursorTarget& Target);
 
-	// Esc. Пошагово: Aiming - HeroSelected, HeroSelected - Idle
+	// Esc: любой режим действия -> HeroSelected, затем -> Idle.
 	void HandleCancel();
 
 	// Наведение (TD 6.7): подсветка клетки, смена юнита под курсором, предпросмотр в Aiming,
@@ -47,6 +47,15 @@ public:
 	// (TD, решение 10): фаза PlayerTurn, герой выбран и жив, индекс в пределах списка, CanAct(), IsReady().
 	// В Aiming та же способность - ExitAiming, другая доступная - смена способности
 	void SelectAbility(int32 Index);
+	UFUNCTION(BlueprintCallable, Category = "Battle")
+	void BeginInteraction();
+	UFUNCTION(BlueprintCallable, Category = "Battle")
+	void BeginEvacuation();
+	UFUNCTION(BlueprintCallable, Category = "Battle")
+	void ConfirmEvacuation(bool bAccepted);
+	const FEvacuationConfirmation& GetPendingEvacuation() const { return PendingEvacuation; }
+	bool CanBeginInteraction() const;
+	bool CanBeginEvacuation() const;
 
 	// ЛКМ по карточке героя (из UI): как ЛКМ по этому герою. Погибший герой игнорируется
 	void SelectHeroFromCard(AHeroUnit* Hero);
@@ -99,6 +108,8 @@ private:
 
 	UFUNCTION()
 	void OnUnitDied(ADungeonUnit* Unit, ADungeonUnit* Killer);
+	UFUNCTION()
+	void OnHeroEvacuated(AHeroUnit* Hero);
 
 	UFUNCTION()
 	void OnIntentsChanged();
@@ -121,9 +132,13 @@ private:
 	// Способность доступна для прицеливания (TD, решение 10)
 	bool IsAbilityAvailable(int32 Index) const;
 
-	// Выход из Aiming без показа клеток перемещения: для переходов, после которых герой не остаётся выбранным
+	// Выход из режима действия без показа клеток перемещения: для переходов, после которых герой не остаётся выбранным
 	// или уже выбран заново
-	void LeaveAiming();
+	void LeaveActionMode();
+	bool IsActionMode() const;
+	void RefreshActionTargets();
+	UPROPERTY(Transient)
+	FEvacuationConfirmation PendingEvacuation;
 
 	void NotifyIfChanged();
 

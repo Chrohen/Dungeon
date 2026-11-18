@@ -73,12 +73,9 @@ void UBattleSubsystem::CompleteScenarioIntentPhase()
 
 EBattleActionResult UBattleSubsystem::CanInteract(const ADungeonUnit* Hero, int32 ObjectId) const
 {
-	if (!IsPlayerTurn() || IsBattleOver() || !bObjectivesInitialized) { return EBattleActionResult::InvalidPhase; }
-	if (!IsValid(Hero) || !Hero->IsAlive() || FindUnitById(Hero->UnitId) != Hero) { return EBattleActionResult::InvalidUnit; }
-	if (Hero->Team != EUnitTeam::Hero) { return EBattleActionResult::NotPlayerUnit; }
-	const FGridOccupant* Occupant = Grid != nullptr ? Grid->GetModel().GetOccupant(Hero->GridPosition) : nullptr;
-	if (Occupant == nullptr || Occupant->UnitId != Hero->UnitId) { return EBattleActionResult::InvalidPresence; }
-	if (!Hero->CanAct()) { return EBattleActionResult::AlreadyActed; }
+	const EBattleActionResult Check = ValidateHeroAction(Hero);
+	if (Check != EBattleActionResult::Success) { return Check; }
+	if (!bObjectivesInitialized) { return EBattleActionResult::InvalidPhase; }
 	const FObjectiveObjectState* Object = FindObjectById(ObjectId);
 	if (Object == nullptr || Object->bDestroyed) { return EBattleActionResult::InvalidObject; }
 	if (FAbilityRules::Distance(Hero->GridPosition, Object->Position) != 1) { return EBattleActionResult::InvalidTarget; }

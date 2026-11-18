@@ -36,7 +36,7 @@ bool UBattleSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) co
 
 void UBattleSubsystem::StartBattle(UBattlefieldConfig* InConfig, ADungeonGridActor* InGrid)
 {
-	if (bRestoringSave)
+	if (bRestoringSave || bApplyingAction || bIsTransitioning || bCheckingBattleEnd || bNotifyingBattleEnd)
 	{
 		return;
 	}
@@ -82,6 +82,10 @@ void UBattleSubsystem::ResetBattleState(UBattlefieldConfig* InConfig, ADungeonGr
 	Cache = FCacheState();
 	Evacuation = FEvacuationState();
 	FloorInstanceId.Invalidate();
+	FloorResult = FFloorResult();
+	FloorExperienceSixths = 0;
+	FloorPhase = EFloorPhase::Battle;
+	FloorTransitionRequest = EFloorTransitionRequest::None;
 	PendingSpawns.Reset();
 	SpawnReservations.Reset();
 	NextWaveIndex = NextSpawnOrder = 0;
@@ -121,7 +125,7 @@ void UBattleSubsystem::ResetBattleState(UBattlefieldConfig* InConfig, ADungeonGr
 
 EBattleActionResult UBattleSubsystem::TryExecute(UBattleAction* Action)
 {
-	if (bRestoringSave)
+	if (bRestoringSave || bApplyingAction || bCheckingBattleEnd || bNotifyingBattleEnd)
 	{
 		return EBattleActionResult::InvalidPhase;
 	}
@@ -138,6 +142,7 @@ EBattleActionResult UBattleSubsystem::TryExecute(UBattleAction* Action)
 		{
 			TGuardValue<bool> ActionGuard(bApplyingAction, true);
 			Action->Execute(*this);
+			TGuardValue<bool> EffectsCompleteGuard(bActionEffectsComplete, true);
 			CheckBattleEnd();
 		}
 		if (bPlayerAction || IsBattleOver())
@@ -150,7 +155,7 @@ EBattleActionResult UBattleSubsystem::TryExecute(UBattleAction* Action)
 
 void UBattleSubsystem::EndPlayerTurn()
 {
-	if (!bRestoringSave && IsPlayerTurn())
+	if (!bRestoringSave && !bApplyingAction && !bCheckingBattleEnd && IsPlayerTurn())
 	{
 		AdvancePhase();
 	}
@@ -158,7 +163,7 @@ void UBattleSubsystem::EndPlayerTurn()
 
 void UBattleSubsystem::AdvancePhase()
 {
-	if (bRestoringSave)
+	if (bRestoringSave || bApplyingAction || bCheckingBattleEnd)
 	{
 		return;
 	}
@@ -184,6 +189,10 @@ void UBattleSubsystem::TransitionTo(EBattlePhase Next)
 {
 	bIsTransitioning = true;
 	SetPhase(Next);
+	if (Next == EBattlePhase::Finished)
+	{
+		PublishBattleEnd();
+	}
 	while (bTransitionPending || bFinishPending)
 	{
 		if (bFinishPending)
@@ -191,7 +200,7 @@ void UBattleSubsystem::TransitionTo(EBattlePhase Next)
 			bFinishPending = false;
 			bTransitionPending = false;
 			SetPhase(EBattlePhase::Finished);
-			OnBattleEnded.Broadcast(Result);
+			PublishBattleEnd();
 			break;
 		}
 		bTransitionPending = false;
@@ -241,20 +250,19 @@ void UBattleSubsystem::FinishBattle(EBattleResult InResult)
 		return;
 	}
 	Result = InResult;
+	FreezeFloorResult();
 	ClearAllIntents();
 	if (bIsTransitioning)
 	{
 		bFinishPending = true; // вызов из Enter(): цикл в TransitionTo завершит бой после текущего SetPhase
 		return;
 	}
-	SetPhase(EBattlePhase::Finished);
-	OnBattleEnded.Broadcast(Result);
-	AutoSaveCheckpoint();
+	TransitionTo(EBattlePhase::Finished);
 }
 
 bool UBattleSubsystem::CheckBattleEnd()
 {
-	if (bRestoringSave)
+	if (bRestoringSave || bCheckingBattleEnd || (bApplyingAction && !bActionEffectsComplete))
 	{
 		return IsBattleOver();
 	}
@@ -266,19 +274,37 @@ bool UBattleSubsystem::CheckBattleEnd()
 	{
 		return true; // бой уже завершается
 	}
+	TGuardValue<bool> CheckingGuard(bCheckingBattleEnd, true);
+	RefreshScenario();
 
-	// Поражение проверяется первым: при одновременной гибели всех героев и всех монстров это поражение
+	if (bObjectivesInitialized)
+	{
+		bool bHasOnFieldHero = false;
+		bool bHasEvacuatedHero = false;
+		for (const AHeroUnit* Hero : GetHeroes())
+		{
+			bHasOnFieldHero |= Hero->IsOnField();
+			bHasEvacuatedHero |= Hero->IsAlive() && Hero->Presence == EHeroBattlePresence::Evacuated;
+		}
+		// TD 6.6: total loss has priority; tasks and monsters never end a scenario floor.
+		if (!bHasOnFieldHero && !bHasEvacuatedHero) { FinishBattle(EBattleResult::Defeat); }
+		else if (!bHasOnFieldHero)
+		{
+			FinishBattle(Evacuation.Direction == EEvacuationDirection::Forward ? EBattleResult::Victory : EBattleResult::Retreat);
+		}
+		return IsBattleOver();
+	}
+	// LegacyClearance keeps the prototype's wave-clearance victory condition.
 	if (!HasLivingHeroes())
 	{
 		FinishBattle(EBattleResult::Defeat);
 		return true;
 	}
-	if (!bObjectivesInitialized && GetLivingMonsters().IsEmpty() && CurrentWave >= TotalWaves)
+	if (GetLivingMonsters().IsEmpty() && CurrentWave >= TotalWaves)
 	{
 		FinishBattle(EBattleResult::Victory);
 		return true;
 	}
-	RefreshScenario();
 	return false;
 }
 
@@ -410,7 +436,7 @@ void UBattleSubsystem::SpawnWave()
 
 bool UBattleSubsystem::MoveUnitInternal(ADungeonUnit* Unit, FIntPoint To)
 {
-	if (Unit == nullptr || Grid == nullptr)
+	if (!IsUnitOnField(Unit))
 	{
 		return false;
 	}
@@ -433,7 +459,7 @@ FBattleSimState UBattleSubsystem::MakeSimState() const
 	for (const ADungeonUnit* Unit : Units)
 	{
 		const FGridOccupant* Occupant = Unit != nullptr ? State.Grid.GetOccupant(Unit->GridPosition) : nullptr;
-		if (Unit == nullptr || !Unit->IsAlive() || Occupant == nullptr || Occupant->UnitId != Unit->UnitId)
+		if (Unit == nullptr || !Unit->IsOnField() || Occupant == nullptr || Occupant->UnitId != Unit->UnitId)
 		{
 			continue;
 		}
@@ -444,6 +470,7 @@ FBattleSimState UBattleSubsystem::MakeSimState() const
 		SimUnit.Health = Unit->GetHealth();
 		SimUnit.MaxHealth = Unit->GetMaxHealth();
 		SimUnit.bAlive = true;
+		SimUnit.Presence = Unit->Presence;
 		SimUnit.Abilities = Unit->GetAbilities();
 		if (const AMonsterUnit* Monster = Cast<AMonsterUnit>(Unit)) { SimUnit.Intent = Monster->Intent; }
 		State.Units.Add(SimUnit);
@@ -605,10 +632,15 @@ void UBattleSubsystem::KillUnit(ADungeonUnit* Unit, ADungeonUnit* Killer)
 	if (AMonsterUnit* Monster = Cast<AMonsterUnit>(Unit))
 	{
 		ClearIntent(Monster);
+		if (bObjectivesInitialized)
+		{
+			// Death is registered once, regardless of the source of the killing effect.
+			FloorExperienceSixths += int64(FMath::Max(0, Monster->GetExperienceReward())) * 6;
+		}
 
 		// Опыт получает только герой, нанёсший смертельный удар, в том числе столкновением.
 		// Монстр, погибший от способности монстра, опыта не даёт
-		if (AHeroUnit* Hero = Cast<AHeroUnit>(Killer))
+		if (AHeroUnit* Hero = !bObjectivesInitialized ? Cast<AHeroUnit>(Killer) : nullptr)
 		{
 			Hero->AddExperience(Monster->GetExperienceReward());
 			OnUnitChanged.Broadcast(Hero);
@@ -746,7 +778,7 @@ void UBattleSubsystem::TickCooldowns()
 {
 	for (ADungeonUnit* Unit : Units)
 	{
-		if (Unit == nullptr || !Unit->IsAlive())
+		if (Unit == nullptr || !Unit->IsOnField())
 		{
 			continue;
 		}

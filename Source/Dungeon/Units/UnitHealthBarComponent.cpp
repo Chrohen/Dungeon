@@ -26,7 +26,7 @@ void UUnitHealthBarComponent::InitWidget()
 void UUnitHealthBarComponent::Refresh(const ADungeonUnit& Unit)
 {
 	LastUnit = &Unit;
-	SetVisibility(Unit.IsAlive());
+	SetVisibility(Unit.IsOnField());
 
 	if (UUnitHealthBarWidget* BarWidget = GetHealthBarWidget())
 	{

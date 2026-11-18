@@ -20,5 +20,6 @@ enum class EBattleResultScreen : uint8
 	None,
 	Rewards,
 	Transition,
-	Defeat
+	Defeat,
+	Retreat
 };

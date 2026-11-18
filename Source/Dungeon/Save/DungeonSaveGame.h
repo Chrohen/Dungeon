@@ -7,6 +7,7 @@
 #include "AI/MonsterAITypes.h"
 #include "Battle/BattleTypes.h"
 #include "Battle/BattleState.h"
+#include "Expedition/FloorResult.h"
 #include "DungeonSaveGame.generated.h"
 
 class UBattlefieldConfig;
@@ -35,6 +36,10 @@ struct FDungeonUnitSaveState
 
 	UPROPERTY(SaveGame)
 	bool bAlive = true;
+	UPROPERTY(SaveGame)
+	EHeroBattlePresence Presence = EHeroBattlePresence::OnField;
+	UPROPERTY(SaveGame)
+	FGuid HeroId;
 
 	UPROPERTY(SaveGame)
 	int32 Level = 1;
@@ -65,8 +70,8 @@ class DUNGEON_API UDungeonSaveGame : public USaveGame
 	GENERATED_BODY()
 
 public:
-	static constexpr int32 CurrentVersion = 2;
-	static bool IsSupportedVersion(int32 Value) { return Value == 1 || Value == CurrentVersion; }
+	static constexpr int32 CurrentVersion = 4;
+	static bool IsSupportedVersion(int32 Value) { return Value >= 1 && Value <= CurrentVersion; }
 
 	UPROPERTY(SaveGame)
 	int32 Version = CurrentVersion;
@@ -122,6 +127,14 @@ public:
 	int32 NextWaveIndex = 0;
 	UPROPERTY(SaveGame)
 	int32 NextSpawnOrder = 0;
+	UPROPERTY(SaveGame)
+	int64 FloorExperienceSixths = 0;
+	UPROPERTY(SaveGame)
+	FFloorResult FloorResult;
+	UPROPERTY(SaveGame)
+	EFloorPhase FloorPhase = EFloorPhase::Battle;
+	UPROPERTY(SaveGame)
+	EFloorTransitionRequest FloorTransitionRequest = EFloorTransitionRequest::None;
 	UPROPERTY(SaveGame)
 	TArray<FPendingSpawn> PendingSpawns;
 	UPROPERTY(SaveGame)

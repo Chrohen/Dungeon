@@ -11,7 +11,7 @@
 bool UBattleSubsystem::StartFloor(UFloorDefinition* InFloor, ADungeonGridActor* InGrid, FString& Error)
 {
 	Error.Reset();
-	if (bApplyingAction || bIsTransitioning || bRestoringSave || InFloor == nullptr || InGrid == nullptr || InGrid->GetWorld() != GetWorld())
+	if (bApplyingAction || bIsTransitioning || bRestoringSave || bCheckingBattleEnd || bNotifyingBattleEnd || InFloor == nullptr || InGrid == nullptr || InGrid->GetWorld() != GetWorld())
 	{
 		Error = TEXT("The floor cannot start in this world or while the battle is changing.");
 		return false;

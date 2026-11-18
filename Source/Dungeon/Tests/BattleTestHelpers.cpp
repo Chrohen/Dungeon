@@ -16,6 +16,12 @@ void UBattleEventRecorder::Subscribe(UBattleSubsystem& Battle)
 	Battle.OnAbilityUsed.AddDynamic(this, &UBattleEventRecorder::HandleAbilityUsed);
 	Battle.OnIntentsChanged.AddDynamic(this, &UBattleEventRecorder::HandleIntentsChanged);
 	Battle.OnBattleEnded.AddDynamic(this, &UBattleEventRecorder::HandleBattleEnded);
+	Battle.OnHeroEvacuated.AddDynamic(this, &UBattleEventRecorder::HandleHeroEvacuated);
+}
+
+void UBattleEventRecorder::HandleHeroEvacuated(AHeroUnit* Hero)
+{
+	if (EvacuationHook) { EvacuationHook(Hero); }
 }
 
 void UBattleEventRecorder::HandleBattleStarted()
@@ -64,6 +70,7 @@ void UBattleEventRecorder::HandleUnitMoved(ADungeonUnit* Unit, FIntPoint From, F
 void UBattleEventRecorder::HandleUnitChanged(ADungeonUnit* Unit)
 {
 	ChangedUnits.Add(Unit);
+	if (UnitChangedHook) { UnitChangedHook(Unit); }
 }
 
 void UBattleEventRecorder::HandleUnitDied(ADungeonUnit* Unit, ADungeonUnit* Killer)
@@ -91,6 +98,7 @@ void UBattleEventRecorder::HandleBattleEnded(EBattleResult Result)
 		PhaseChangesAtBattleEnd = PhaseChanges.Num();
 	}
 	EndedResults.Add(Result);
+	if (EndHook) { EndHook(Result); }
 }
 
 void UBattleEventRecorder::Reset()

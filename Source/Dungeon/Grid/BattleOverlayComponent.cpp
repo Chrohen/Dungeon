@@ -652,7 +652,7 @@ void UBattleOverlayComponent::CollectPreviews(const FAbilityOutcome& Outcome, FP
 	for (const int32 UnitId : UnitIds)
 	{
 		ADungeonUnit* Unit = Battle->FindUnitById(UnitId);
-		if (Unit == nullptr || !Unit->IsAlive())
+		if (Unit == nullptr || !Unit->IsOnField())
 		{
 			continue;
 		}

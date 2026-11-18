@@ -40,12 +40,14 @@ namespace
 		Unit.Team = State.Team;
 		Unit.Health = State.Health;
 		Unit.bAlive = State.bAlive;
+		Unit.Presence = State.Presence;
 		Unit.Level = State.Level;
 		Unit.TurnState = State.TurnState;
 		Unit.Abilities = State.Abilities;
 		if (AHeroUnit* Hero = Cast<AHeroUnit>(&Unit))
 		{
 			Hero->HeroName = State.HeroName;
+			Hero->HeroId = State.HeroId;
 			Hero->Experience = State.Experience;
 			Hero->UnspentPoints = State.UnspentPoints;
 		}
@@ -120,6 +122,10 @@ bool UBattleSubsystem::CaptureSave(UDungeonSaveGame& Out, FString& Error) const
 	Out.bHasObjectives = bObjectivesInitialized;
 	Out.Floor = Floor.Get();
 	Out.FloorInstanceId = FloorInstanceId;
+	Out.FloorExperienceSixths = FloorExperienceSixths;
+	Out.FloorResult = FloorResult;
+	Out.FloorPhase = FloorPhase;
+	Out.FloorTransitionRequest = FloorTransitionRequest;
 	Out.Objects = Objects;
 	Out.Scenario = Scenario;
 	Out.Cache = Cache;
@@ -142,12 +148,14 @@ bool UBattleSubsystem::CaptureSave(UDungeonSaveGame& Out, FString& Error) const
 		State.GridPosition = Unit->GridPosition;
 		State.Health = Unit->Health;
 		State.bAlive = Unit->bAlive;
+		State.Presence = Unit->Presence;
 		State.Level = Unit->Level;
 		State.TurnState = Unit->TurnState;
 		State.Abilities = Unit->Abilities;
 		if (const AHeroUnit* Hero = Cast<AHeroUnit>(Unit))
 		{
 			State.HeroName = Hero->HeroName;
+			State.HeroId = Hero->HeroId;
 			State.Experience = Hero->Experience;
 			State.UnspentPoints = Hero->UnspentPoints;
 		}
@@ -210,6 +218,9 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 	}
 	TSet<int32> Ids;
 	TSet<int32> IntentOrders;
+	TSet<FGuid> HeroIds;
+	TSet<FGuid> EvacuatedIds;
+	int32 OnFieldHeroes = 0;
 	int32 LivingHeroes = 0;
 	int32 LivingMonsters = 0;
 	for (const FDungeonUnitSaveState& State : Save.Units)
@@ -231,7 +242,21 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 			return RejectSave(Error, TEXT("A saved unit class does not match its team."));
 		}
 		Ids.Add(State.UnitId);
-		if (State.bAlive)
+		const EHeroBattlePresence Presence = Save.Version >= 3 ? State.Presence
+			: (State.bAlive ? EHeroBattlePresence::OnField : EHeroBattlePresence::Dead);
+		if (Save.Version >= 3)
+		{
+			if (!IsSaveEnumValid(Presence) || (Presence == EHeroBattlePresence::Dead) != !State.bAlive
+				|| (Presence == EHeroBattlePresence::Evacuated && (State.Team != EUnitTeam::Hero || !State.TurnState.bHasActed))
+				|| (State.Team == EUnitTeam::Hero && (!State.HeroId.IsValid() || HeroIds.Contains(State.HeroId))))
+			{
+				return RejectSave(Error, TEXT("The save contains invalid hero presence or identity."));
+			}
+			if (State.Team == EUnitTeam::Hero) { HeroIds.Add(State.HeroId); }
+			if (Presence == EHeroBattlePresence::Evacuated) { EvacuatedIds.Add(State.HeroId); }
+		}
+		if (State.bAlive) { State.Team == EUnitTeam::Hero ? ++LivingHeroes : ++LivingMonsters; }
+		if (Presence == EHeroBattlePresence::OnField)
 		{
 			FGridOccupant Occupant;
 			Occupant.UnitId = State.UnitId;
@@ -240,7 +265,7 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 			{
 				return RejectSave(Error, TEXT("Saved units overlap or occupy a blocked tile."));
 			}
-			State.Team == EUnitTeam::Hero ? ++LivingHeroes : ++LivingMonsters;
+			if (State.Team == EUnitTeam::Hero) { ++OnFieldHeroes; }
 		}
 		for (const FUnitAbilityState& Ability : State.Abilities)
 		{
@@ -267,9 +292,25 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 			IntentOrders.Add(State.Intent.Order);
 		}
 	}
-	if ((Save.Phase == EBattlePhase::PlayerTurn && (LivingHeroes == 0 || (!Save.bHasObjectives && LivingMonsters == 0 && Save.CurrentWave >= Save.TotalWaves)))
+	TSet<FGuid> ListedEvacuated;
+	for (const FGuid& Id : Save.Evacuation.EvacuatedHeroIds)
+	{
+		if (!EvacuatedIds.Contains(Id) || ListedEvacuated.Contains(Id)) { return RejectSave(Error, TEXT("The evacuation roster is invalid.")); }
+		ListedEvacuated.Add(Id);
+	}
+	if (ListedEvacuated.Num() != EvacuatedIds.Num() || !IsSaveEnumValid(Save.Evacuation.Direction)
+		|| (EvacuatedIds.IsEmpty() != (Save.Evacuation.Direction == EEvacuationDirection::None))
+		|| (!EvacuatedIds.IsEmpty() && (!Save.bHasObjectives || Save.Version < 3))
+		|| (Save.Evacuation.Direction == EEvacuationDirection::Forward && !Save.Scenario.bForwardExitOpen))
+	{
+		return RejectSave(Error, TEXT("The evacuation direction does not match the saved heroes or exit."));
+	}
+	if ((Save.Phase == EBattlePhase::PlayerTurn && (OnFieldHeroes == 0 || (!Save.bHasObjectives && LivingMonsters == 0 && Save.CurrentWave >= Save.TotalWaves)))
 		|| (Save.Result == EBattleResult::Defeat && LivingHeroes != 0)
-		|| (Save.Result == EBattleResult::Victory && (LivingHeroes == 0 || LivingMonsters != 0 || Save.CurrentWave < Save.TotalWaves)))
+		|| (!Save.bHasObjectives && Save.Result == EBattleResult::Victory && (LivingHeroes == 0 || LivingMonsters != 0 || Save.CurrentWave < Save.TotalWaves))
+		|| (Save.Result == EBattleResult::Retreat && (!Save.bHasObjectives || Save.Evacuation.Direction != EEvacuationDirection::Entrance))
+		|| (Save.bHasObjectives && (Save.Result == EBattleResult::Victory || Save.Result == EBattleResult::Retreat)
+			&& (OnFieldHeroes != 0 || EvacuatedIds.IsEmpty() || (Save.Result == EBattleResult::Victory && Save.Evacuation.Direction != EEvacuationDirection::Forward))))
 	{
 		return RejectSave(Error, TEXT("The saved result does not match the surviving units."));
 	}
@@ -283,6 +324,28 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 			|| Save.Scenario.bForwardExitOpen != (Save.Scenario.State == EObjectiveState::Completed))
 		{
 			return RejectSave(Error, TEXT("The save contains invalid scenario progress or cache generation state."));
+		}
+		TSet<FIntPoint> ZoneTiles;
+		for (const TArray<FIntPoint>* Zone : {&Save.Evacuation.EntranceTiles, &Save.Evacuation.ExitTiles})
+		{
+			if (SavedFloor != nullptr && Zone->Num() < 2) { return RejectSave(Error, TEXT("An evacuation zone is missing.")); }
+			for (FIntPoint Tile : *Zone)
+			{
+				if (!Model.IsPassable(Tile) || ZoneTiles.Contains(Tile)
+					|| Save.Objects.ContainsByPredicate([Tile](const FObjectiveObjectState& Object) { return Object.Position == Tile; }))
+				{
+					return RejectSave(Error, TEXT("Evacuation zones must be passable, disjoint and free of objects."));
+				}
+				ZoneTiles.Add(Tile);
+			}
+		}
+		for (const FDungeonUnitSaveState& Unit : Save.Units)
+		{
+			if (Save.Version >= 3 && Unit.Presence == EHeroBattlePresence::Evacuated)
+			{
+				const TArray<FIntPoint>& Zone = Save.Evacuation.Direction == EEvacuationDirection::Forward ? Save.Evacuation.ExitTiles : Save.Evacuation.EntranceTiles;
+				if (!Zone.Contains(Unit.GridPosition)) { return RejectSave(Error, TEXT("An evacuated hero has no matching evacuation tile.")); }
+			}
 		}
 		TSet<int32> ObjectIds;
 		int32 CacheCount = 0;
@@ -405,13 +468,31 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 			return RejectSave(Error, TEXT("A legacy schedule cannot contain scenario spawn state."));
 		}
 	}
+	if (Save.Version >= 4)
+	{
+		if (Save.FloorExperienceSixths < 0 || Save.FloorExperienceSixths % 6 != 0
+			|| (!Save.bHasObjectives && (Save.FloorExperienceSixths != 0 || Save.FloorPhase != EFloorPhase::Battle || Save.FloorTransitionRequest != EFloorTransitionRequest::None))
+			|| !IsSaveEnumValid(Save.FloorPhase) || !IsSaveEnumValid(Save.FloorTransitionRequest)
+			|| (Save.bHasObjectives && ((Save.Phase == EBattlePhase::Finished) == (Save.FloorPhase == EFloorPhase::Battle)))
+			|| (Save.FloorTransitionRequest != EFloorTransitionRequest::None && Save.FloorPhase != EFloorPhase::Transition)
+			|| (Save.FloorTransitionRequest == EFloorTransitionRequest::Continue && (Save.Result != EBattleResult::Victory || Save.Evacuation.Direction != EEvacuationDirection::Forward))
+			|| (Save.FloorPhase == EFloorPhase::Transition && Save.FloorTransitionRequest == EFloorTransitionRequest::None && Save.Result != EBattleResult::Victory))
+		{
+			return RejectSave(Error, TEXT("The saved result phase, transition or XP pool is inconsistent."));
+		}
+		const FFloorResult Expected = MakeSavedFloorResult(Save);
+		if (Save.FloorResult.GetMainRewardGold() < 0 || !FFloorResult::StaticStruct()->CompareScriptStruct(&Save.FloorResult, &Expected, 0))
+		{
+			return RejectSave(Error, TEXT("The frozen floor result does not match the final battle facts."));
+		}
+	}
 	return true;
 }
 
 bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridActor* InGrid, FString& Error)
 {
 	Error.Reset();
-	if (bIsTransitioning || bApplyingAction || bRestoringSave || !IsValid(InGrid) || InGrid->GetWorld() != GetWorld()
+	if (bIsTransitioning || bApplyingAction || bRestoringSave || bCheckingBattleEnd || bNotifyingBattleEnd || !IsValid(InGrid) || InGrid->GetWorld() != GetWorld()
 		|| GetWorld() == nullptr || Save.MapPackage != UGameplayStatics::GetCurrentLevelName(GetWorld(), true))
 	{
 		return RejectSave(Error, TEXT("The save cannot be restored in this world or battle phase."));
@@ -425,7 +506,16 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 	TStrongObjectPtr<UFloorDefinition> SavedFloor(Save.Floor.Get());
 	TArray<ADungeonUnit*> StagedUnits;
 	StagedUnits.Reserve(Save.Units.Num());
-	for (const FDungeonUnitSaveState& State : Save.Units)
+	TArray<FDungeonUnitSaveState> RestoredUnits = Save.Units;
+	if (Save.Version < 3)
+	{
+		for (FDungeonUnitSaveState& State : RestoredUnits)
+		{
+			State.Presence = State.bAlive ? EHeroBattlePresence::OnField : EHeroBattlePresence::Dead;
+			if (State.Team == EUnitTeam::Hero) { State.HeroId = FGuid::NewGuid(); }
+		}
+	}
+	for (const FDungeonUnitSaveState& State : RestoredUnits)
 	{
 		UUnitDefinition* Definition = State.Definition.LoadSynchronous();
 		ADungeonUnit* Unit = GetWorld()->SpawnActorDeferred<ADungeonUnit>(Definition->UnitClass, FTransform::Identity,
@@ -465,6 +555,10 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 	bObjectivesInitialized = Save.bHasObjectives;
 	Floor = SavedFloor.Get();
 	FloorInstanceId = Save.FloorInstanceId;
+	FloorExperienceSixths = Save.Version >= 4 ? Save.FloorExperienceSixths : 0;
+	FloorResult = Save.Version >= 4 ? Save.FloorResult : FFloorResult();
+	FloorPhase = Save.Version >= 4 ? Save.FloorPhase : EFloorPhase::Battle;
+	FloorTransitionRequest = Save.Version >= 4 ? Save.FloorTransitionRequest : EFloorTransitionRequest::None;
 	Objects = Save.Objects;
 	Scenario = Save.Scenario;
 	Cache = Save.Cache;
@@ -486,7 +580,7 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 	{
 		Units.Add(Unit);
 		Unit->SetGridPosition(Unit->GridPosition, InGrid->GridToWorld(Unit->GridPosition));
-		if (Unit->bAlive)
+		if (Unit->IsOnField())
 		{
 			FGridOccupant Occupant;
 			Occupant.Unit = Unit;
@@ -497,6 +591,10 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 			Unit->SetActorEnableCollision(true);
 			Unit->RefreshVisuals();
 		}
+		else if (Unit->Presence == EHeroBattlePresence::Evacuated)
+		{
+			Unit->MarkEvacuated();
+		}
 		else
 		{
 			Unit->MarkDead();
@@ -504,6 +602,7 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 	}
 
 	// Send notifications only. Phase entry would reset actions and cooldowns.
+	if (Save.Version < 4 && Save.Phase == EBattlePhase::Finished) { FreezeFloorResult(); }
 	OnBattleStarted.Broadcast();
 	for (const FObjectiveObjectState& Object : Objects) { OnObjectChanged.Broadcast(Object.ObjectId); }
 	if (bObjectivesInitialized) { OnScenarioChanged.Broadcast(); }

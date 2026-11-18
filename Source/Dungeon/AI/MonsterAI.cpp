@@ -19,7 +19,7 @@ namespace
 
 	bool IsLiveHero(const FSimUnit& Unit)
 	{
-		return Unit.bAlive && Unit.Team == EUnitTeam::Hero;
+		return Unit.IsOnField() && Unit.Team == EUnitTeam::Hero;
 	}
 
 	// Ожидаемое здоровье героя. Героя нет в контексте - берётся текущее здоровье

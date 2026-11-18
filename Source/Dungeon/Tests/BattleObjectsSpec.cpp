@@ -128,13 +128,13 @@ void FBattleObjectsSpec::Define()
 		TestEqual("occupancy reset", World.GetGrid()->GetModel().ObjectOccupants.Num(), 0);
 		TestEqual("scenario reset", Battle->GetScenario().State, EObjectiveState::Pending);
 	});
-	It("captures objective state in the version 2 save", [this]()
+	It("captures objective state in the current save schema", [this]()
 	{
 		if (!Start({Damage(1)}) || !Initialize()) { return; }
 		TStrongObjectPtr<UDungeonSaveGame> Save(NewObject<UDungeonSaveGame>());
 		FString Error;
 		TestTrue("capture", Battle->CaptureSave(*Save, Error));
-		TestEqual("schema", Save->Version, 2);
+		TestEqual("schema", Save->Version, UDungeonSaveGame::CurrentVersion);
 		TestTrue("objective state included", Save->bHasObjectives);
 		TestEqual("objects included", Save->Objects.Num(), 1);
 		TestTrue("cache absence recorded", Save->Cache.bGenerationResolved && !Save->Cache.bExists);

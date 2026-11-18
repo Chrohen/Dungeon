@@ -2,6 +2,8 @@
 #include "Battle/BattleSubsystem.h"
 #include "Battle/MoveAction.h"
 #include "Battle/UseAbilityAction.h"
+#include "Battle/InteractAction.h"
+#include "Battle/EvacuateAction.h"
 #include "Engine/World.h"
 #include "Grid/BattleOverlayComponent.h"
 #include "Grid/DungeonGridActor.h"
@@ -54,6 +56,7 @@ void UBattleSelectionComponent::BeginPlay()
 	Battle->OnPhaseChanged.AddDynamic(this, &UBattleSelectionComponent::OnPhaseChanged);
 	Battle->OnUnitMoved.AddDynamic(this, &UBattleSelectionComponent::OnUnitMoved);
 	Battle->OnUnitDied.AddDynamic(this, &UBattleSelectionComponent::OnUnitDied);
+	Battle->OnHeroEvacuated.AddDynamic(this, &UBattleSelectionComponent::OnHeroEvacuated);
 	Battle->OnIntentsChanged.AddDynamic(this, &UBattleSelectionComponent::OnIntentsChanged);
 	Battle->OnBattleStarted.AddDynamic(this, &UBattleSelectionComponent::OnBattleStarted);
 
@@ -72,6 +75,7 @@ void UBattleSelectionComponent::EndPlay(const EEndPlayReason::Type EndPlayReason
 		Battle->OnPhaseChanged.RemoveDynamic(this, &UBattleSelectionComponent::OnPhaseChanged);
 		Battle->OnUnitMoved.RemoveDynamic(this, &UBattleSelectionComponent::OnUnitMoved);
 		Battle->OnUnitDied.RemoveDynamic(this, &UBattleSelectionComponent::OnUnitDied);
+		Battle->OnHeroEvacuated.RemoveDynamic(this, &UBattleSelectionComponent::OnHeroEvacuated);
 		Battle->OnIntentsChanged.RemoveDynamic(this, &UBattleSelectionComponent::OnIntentsChanged);
 		Battle->OnBattleStarted.RemoveDynamic(this, &UBattleSelectionComponent::OnBattleStarted);
 	}
@@ -106,7 +110,7 @@ void UBattleSelectionComponent::HandleSelect(const FCursorTarget& Target)
 void UBattleSelectionComponent::HandleConfirm(const FCursorTarget& Target)
 {
 	FNotifyScope Scope(*this);
-	if ((State != ESelectionState::HeroSelected && State != ESelectionState::Aiming) || !Target.bOnGrid || !ValidateSelection())
+	if ((State != ESelectionState::HeroSelected && !IsActionMode()) || !Target.bOnGrid || !ValidateSelection())
 	{
 		return;
 	}
@@ -128,6 +132,36 @@ void UBattleSelectionComponent::HandleConfirm(const FCursorTarget& Target)
 		return;
 	}
 
+	if (State == ESelectionState::ConfirmEvacuation) { return; }
+	if (State == ESelectionState::Evacuating)
+	{
+		if (Target.Tile != SelectedHero->GridPosition) { return; }
+		const EEvacuationDirection Direction = Battle->GetEvacuationDirectionAt(Target.Tile);
+		if (Battle->GetEvacuationState().Direction == EEvacuationDirection::None)
+		{
+			if (Battle->BuildEvacuationConfirmation(SelectedHero.Get(), Direction, PendingEvacuation) == EBattleActionResult::Success)
+			{
+				State = ESelectionState::ConfirmEvacuation;
+			}
+			return;
+		}
+		UEvacuateAction* Evacuate = NewObject<UEvacuateAction>();
+		Evacuate->Unit = SelectedHero.Get(); Evacuate->Direction = Direction;
+		Battle->TryExecute(Evacuate);
+		return;
+	}
+	if (State == ESelectionState::Interacting)
+	{
+		const FGridObjectOccupant* Object = Battle->GetGrid()->GetModel().GetObjectOccupant(Target.Tile);
+		if (Object == nullptr) { return; }
+		UInteractAction* Interact = NewObject<UInteractAction>();
+		Interact->Unit = SelectedHero.Get(); Interact->ObjectId = Object->ObjectId;
+		if (Battle->TryExecute(Interact) == EBattleActionResult::Success && State == ESelectionState::Interacting)
+		{
+			LeaveActionMode(); RefreshReachable(); RefreshHover();
+		}
+		return;
+	}
 	// Aiming: только клетка из CachedTargetable, остальные клики - промах
 	if (!CachedTargetable.Contains(Target.Tile))
 	{
@@ -157,9 +191,9 @@ void UBattleSelectionComponent::HandleCancel()
 	{
 		return;
 	}
-	if (State == ESelectionState::Aiming)
+	if (IsActionMode())
 	{
-		ExitAiming();
+		LeaveActionMode(); RefreshReachable(); RefreshHover();
 	}
 	else if (State == ESelectionState::HeroSelected)
 	{
@@ -266,7 +300,7 @@ void UBattleSelectionComponent::SelectAbility(int32 Index)
 
 	if (State == ESelectionState::Aiming)
 	{
-		LeaveAiming();
+		LeaveActionMode();
 	}
 	EnterAiming(Index);
 }
@@ -274,7 +308,7 @@ void UBattleSelectionComponent::SelectAbility(int32 Index)
 void UBattleSelectionComponent::SelectHeroFromCard(AHeroUnit* Hero)
 {
 	FNotifyScope Scope(*this);
-	if (State == ESelectionState::Locked || !IsValid(Hero) || !Hero->IsAlive())
+	if (State == ESelectionState::Locked || !IsValid(Hero) || !Hero->IsOnField())
 	{
 		return;
 	}
@@ -285,13 +319,13 @@ void UBattleSelectionComponent::SelectHeroFromCard(AHeroUnit* Hero)
 void UBattleSelectionComponent::SelectHero(AHeroUnit* Hero)
 {
 	FNotifyScope Scope(*this);
-	if (State == ESelectionState::Locked || !IsValid(Hero))
+	const UBattleSubsystem* Battle = GetBattle();
+	if (State == ESelectionState::Locked || Battle == nullptr || !Battle->IsUnitOnField(Hero))
 	{
 		return;
 	}
-	if (State == ESelectionState::Aiming)
+	if (SelectedHero.IsValid() || IsActionMode())
 	{
-		LeaveAiming();
 		ClearSelection();
 	}
 
@@ -304,9 +338,9 @@ void UBattleSelectionComponent::SelectHero(AHeroUnit* Hero)
 void UBattleSelectionComponent::ClearSelection()
 {
 	FNotifyScope Scope(*this);
-	if (State == ESelectionState::Aiming)
+	if (IsActionMode())
 	{
-		LeaveAiming();
+		LeaveActionMode();
 	}
 	if (AHeroUnit* Hero = SelectedHero.Get())
 	{
@@ -362,15 +396,15 @@ void UBattleSelectionComponent::ExitAiming()
 	{
 		return;
 	}
-	LeaveAiming();
+	LeaveActionMode();
 	RefreshReachable();
 	RefreshHover();
 }
 
-void UBattleSelectionComponent::LeaveAiming()
+void UBattleSelectionComponent::LeaveActionMode()
 {
 	FNotifyScope Scope(*this);
-	if (State != ESelectionState::Aiming)
+	if (!IsActionMode())
 	{
 		return;
 	}
@@ -383,6 +417,7 @@ void UBattleSelectionComponent::LeaveAiming()
 		Overlay->ClearAbilityPreview();
 	}
 	CachedTargetable.Reset();
+	PendingEvacuation = FEvacuationConfirmation();
 	SelectedAbility = INDEX_NONE;
 	State = ESelectionState::HeroSelected;
 }
@@ -439,7 +474,7 @@ void UBattleSelectionComponent::OnPhaseChanged(EBattlePhase OldPhase, EBattlePha
 	}
 
 	// Прицеливание и выбор сбрасываются (GDD)
-	LeaveAiming();
+	LeaveActionMode();
 	ClearSelection();
 	State = ESelectionState::Locked;
 }
@@ -455,22 +490,23 @@ void UBattleSelectionComponent::OnUnitMoved(ADungeonUnit* Unit, FIntPoint From, 
 void UBattleSelectionComponent::OnUnitDied(ADungeonUnit* Unit, ADungeonUnit* Killer)
 {
 	FNotifyScope Scope(*this);
-	if ((State == ESelectionState::HeroSelected || State == ESelectionState::Aiming) && Unit != nullptr && Unit == SelectedHero.Get())
+	if (Unit != nullptr && Unit == SelectedHero.Get())
 	{
-		LeaveAiming();
+		LeaveActionMode();
 		ClearSelection();
 	}
 }
 
 void UBattleSelectionComponent::OnIntentsChanged()
 {
+	RefreshActionTargets();
 	RefreshHover();
 }
 
 void UBattleSelectionComponent::OnBattleStarted()
 {
 	FNotifyScope Scope(*this);
-	LeaveAiming();
+	LeaveActionMode();
 	ClearSelection();
 	State = ESelectionState::Locked;
 }
@@ -496,10 +532,10 @@ UBattleOverlayComponent* UBattleSelectionComponent::GetOverlay() const
 
 bool UBattleSelectionComponent::ValidateSelection()
 {
-	if ((State == ESelectionState::HeroSelected || State == ESelectionState::Aiming) && !SelectedHero.IsValid())
+	if ((State == ESelectionState::HeroSelected || IsActionMode()) && (!SelectedHero.IsValid() || !SelectedHero->IsOnField()))
 	{
 		FNotifyScope Scope(*this);
-		LeaveAiming();
+		LeaveActionMode();
 		ClearSelection();
 		return false;
 	}
@@ -508,7 +544,7 @@ bool UBattleSelectionComponent::ValidateSelection()
 
 void UBattleSelectionComponent::SelectHeroByInput(AHeroUnit* Hero)
 {
-	if (Hero == nullptr || !Hero->IsAlive())
+	if (Hero == nullptr || !Hero->IsOnField())
 	{
 		return;
 	}
@@ -519,6 +555,9 @@ void UBattleSelectionComponent::SelectHeroByInput(AHeroUnit* Hero)
 		break;
 	case ESelectionState::HeroSelected:
 	case ESelectionState::Aiming:
+	case ESelectionState::Interacting:
+	case ESelectionState::Evacuating:
+	case ESelectionState::ConfirmEvacuation:
 		if (Hero != SelectedHero.Get())
 		{
 			// В Aiming ClearSelection сначала выходит из прицеливания
@@ -541,6 +580,96 @@ bool UBattleSelectionComponent::IsAbilityAvailable(int32 Index) const
 	}
 	const TArray<FUnitAbilityState>& Abilities = Hero->GetAbilities();
 	return Abilities.IsValidIndex(Index) && Hero->CanAct() && Abilities[Index].IsReady();
+}
+
+bool UBattleSelectionComponent::IsActionMode() const
+{
+	return State == ESelectionState::Aiming || State == ESelectionState::Interacting
+		|| State == ESelectionState::Evacuating || State == ESelectionState::ConfirmEvacuation;
+}
+
+bool UBattleSelectionComponent::CanBeginInteraction() const
+{
+	const UBattleSubsystem* Battle = GetBattle();
+	if (Battle == nullptr || !SelectedHero.IsValid()) { return false; }
+	return Battle->GetObjects().ContainsByPredicate([&](const FObjectiveObjectState& Object)
+	{
+		return Battle->CanInteract(SelectedHero.Get(), Object.ObjectId) == EBattleActionResult::Success;
+	});
+}
+
+bool UBattleSelectionComponent::CanBeginEvacuation() const
+{
+	const UBattleSubsystem* Battle = GetBattle();
+	if (Battle == nullptr || !SelectedHero.IsValid()) { return false; }
+	FEvacuationConfirmation Confirmation;
+	return Battle->BuildEvacuationConfirmation(SelectedHero.Get(), Battle->GetEvacuationDirectionAt(SelectedHero->GridPosition), Confirmation)
+		== EBattleActionResult::Success;
+}
+
+void UBattleSelectionComponent::BeginInteraction()
+{
+	FNotifyScope Scope(*this);
+	if (!ValidateSelection() || !CanBeginInteraction()) { return; }
+	LeaveActionMode();
+	State = ESelectionState::Interacting;
+	RefreshActionTargets();
+}
+
+void UBattleSelectionComponent::BeginEvacuation()
+{
+	FNotifyScope Scope(*this);
+	if (!ValidateSelection() || !CanBeginEvacuation()) { return; }
+	LeaveActionMode();
+	State = ESelectionState::Evacuating;
+	RefreshActionTargets();
+}
+
+void UBattleSelectionComponent::ConfirmEvacuation(bool bAccepted)
+{
+	FNotifyScope Scope(*this);
+	if (State != ESelectionState::ConfirmEvacuation || !ValidateSelection()) { return; }
+	if (bAccepted)
+	{
+		UEvacuateAction* Action = NewObject<UEvacuateAction>();
+		Action->Unit = SelectedHero.Get(); Action->Direction = PendingEvacuation.Direction;
+		Action->bConfirmDirection = true; Action->Confirmation = PendingEvacuation;
+		if (UBattleSubsystem* Battle = GetBattle()) { Battle->TryExecute(Action); }
+	}
+	if (State == ESelectionState::ConfirmEvacuation)
+	{
+		PendingEvacuation = FEvacuationConfirmation();
+		State = ESelectionState::Evacuating;
+		RefreshActionTargets();
+	}
+}
+
+void UBattleSelectionComponent::RefreshActionTargets()
+{
+	if (State != ESelectionState::Interacting && State != ESelectionState::Evacuating && State != ESelectionState::ConfirmEvacuation) { return; }
+	if (!ValidateSelection()) { return; }
+	CachedTargetable.Reset();
+	UBattleSubsystem* Battle = GetBattle();
+	if (State == ESelectionState::Interacting && Battle != nullptr)
+	{
+		for (const FObjectiveObjectState& Object : Battle->GetObjects())
+		{
+			if (Battle->CanInteract(SelectedHero.Get(), Object.ObjectId) == EBattleActionResult::Success) { CachedTargetable.Add(Object.Position); }
+		}
+	}
+	else if (CanBeginEvacuation()) { CachedTargetable.Add(SelectedHero->GridPosition); }
+	CachedReachable = FReachableArea();
+	if (UGridHighlightComponent* Highlight = GetHighlight())
+	{
+		Highlight->ClearReachable();
+		Highlight->SetLayerTiles(EGridHighlightLayer::Targetable, CachedTargetable);
+	}
+	if (UBattleOverlayComponent* Overlay = GetOverlay()) { Overlay->ClearAbilityPreview(); }
+}
+
+void UBattleSelectionComponent::OnHeroEvacuated(AHeroUnit* Hero)
+{
+	OnUnitDied(Hero, nullptr);
 }
 
 void UBattleSelectionComponent::NotifyIfChanged()

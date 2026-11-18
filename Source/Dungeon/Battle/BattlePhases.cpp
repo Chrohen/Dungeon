@@ -45,13 +45,16 @@ void UMonsterStepPhase::Exit(UBattleSubsystem& Battle)
 void UMonsterStepPhase::RunSteps()
 {
 	UBattleSubsystem* Battle = OwnerBattle.Get();
-	if (Battle == nullptr)
+	if (Battle == nullptr || Battle->IsBattleOver() || Battle->GetCurrentPhase() != GetPhaseType())
 	{
 		return;
 	}
+	// Check even an empty queue before advancing objective time or starting another phase.
+	if (Battle->GetFloorInstanceId().IsValid() && Battle->CheckBattleEnd()) { return; }
 
 	while (Queue.IsValidIndex(NextIndex))
 	{
+		if (Battle->GetFloorInstanceId().IsValid() && Battle->CheckBattleEnd()) { return; }
 		AMonsterUnit* Monster = Queue[NextIndex++].Get();
 		if (Monster == nullptr || !Monster->IsAlive())
 		{
@@ -195,7 +198,7 @@ void UPlayerTurnPhase::Enter(UBattleSubsystem& Battle)
 {
 	for (AHeroUnit* Hero : Battle.GetHeroes())
 	{
-		if (Hero->IsAlive())
+		if (Hero->IsOnField())
 		{
 			Hero->ResetTurnState();
 			Battle.OnUnitChanged.Broadcast(Hero);
@@ -281,7 +284,7 @@ void UWaveSpawnPhase::Exit(UBattleSubsystem& Battle)
 
 void UWaveSpawnPhase::AdvanceAfterPause()
 {
-	if (UBattleSubsystem* Battle = OwnerBattle.Get())
+	if (UBattleSubsystem* Battle = OwnerBattle.Get(); Battle != nullptr && !Battle->IsBattleOver() && Battle->GetCurrentPhase() == GetPhaseType())
 	{
 		Battle->AdvancePhase();
 	}

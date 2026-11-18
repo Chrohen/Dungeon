@@ -14,6 +14,9 @@ class DUNGEON_API AHeroUnit : public ADungeonUnit
 
 public:
 	AHeroUnit();
+	virtual void InitializeUnit(UUnitDefinition* Def, FIntPoint Coord, int32 InUnitId) override;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hero")
+	FGuid HeroId;
 
 	// Имя героя
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hero")

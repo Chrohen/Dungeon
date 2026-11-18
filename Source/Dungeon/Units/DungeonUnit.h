@@ -59,6 +59,9 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Unit")
 	bool bAlive = true;
+	// Evacuated heroes remain alive but no longer participate on the field.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Unit")
+	EHeroBattlePresence Presence = EHeroBattlePresence::OnField;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Unit")
 	int32 Level = 1;
@@ -70,7 +73,7 @@ public:
 	// Задаёт тип, стартовую позицию и UnitId. Health = MaxHealth, bAlive = true, Level из определения,
 	// способности через FAbilityParams::Resolve, перезарядки 0. TurnState не сбрасывает.
 	// Вызывает UBattleSubsystem
-	void InitializeUnit(UUnitDefinition* Def, FIntPoint Coord, int32 InUnitId);
+	virtual void InitializeUnit(UUnitDefinition* Def, FIntPoint Coord, int32 InUnitId);
 
 	// Сейчас Definition->MovePoints (0 без Definition). Позже будет учитывать эффекты. Вызывает любой
 	int32 GetMovePoints() const;
@@ -81,11 +84,12 @@ public:
 	int32 GetHealth() const { return Health; }
 
 	bool IsAlive() const { return bAlive; }
+	bool IsOnField() const { return bAlive && Presence == EHeroBattlePresence::OnField; }
 
-	// IsAlive() && !TurnState.bHasMoved. Вызывает любой
+	// IsOnField() && !TurnState.bHasMoved. Вызывает любой
 	bool CanMove() const;
 
-	// IsAlive() && !TurnState.bHasActed. Вызывает любой
+	// IsOnField() && !TurnState.bHasActed. Вызывает любой
 	bool CanAct() const;
 
 	// Сбрасывает флаги хода. Вызывает UPlayerTurnPhase и UMonstersMovePhase
@@ -94,7 +98,7 @@ public:
 	// bHasMoved = true. Вызывает UMoveAction
 	void MarkMoved();
 
-	// bHasActed = true. Вызывает UBattleSubsystem::ExecuteAbilityInternal
+	// bHasActed = true: способность, взаимодействие или эвакуация.
 	void MarkActed();
 
 	// Обновляет копию позиции и телепортирует актёр так, чтобы низ капсулы стоял в World.
@@ -108,6 +112,8 @@ public:
 	// bAlive = false, актёр скрыт, коллизия капсулы выключена, деления скрыты. Актёр остаётся
 	// в Units подсистемы до следующего StartBattle. Вызывает UBattleSubsystem
 	void MarkDead();
+	// Preserves HP and turn flags. Only the battle subsystem removes occupancy.
+	void MarkEvacuated();
 
 	// Вызывает любой
 	const TArray<FUnitAbilityState>& GetAbilities() const { return Abilities; }

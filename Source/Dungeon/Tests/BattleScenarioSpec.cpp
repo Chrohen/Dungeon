@@ -363,7 +363,7 @@ void FBattleScenarioSpec::Define()
 		Save->Version = 1;
 		if (!TestTrue("write legacy checkpoint", FDungeonSaveStorage::Save(Slot, *Save, Error)) || !LoadFromDisk()) { return; }
 		TestTrue("new capture", Battle->CaptureSave(*Save, Error));
-		TestEqual("upgraded schema", Save->Version, 2);
+		TestEqual("upgraded schema", Save->Version, UDungeonSaveGame::CurrentVersion);
 		TestFalse("remains a legacy battle", Save->bHasObjectives);
 	});
 	It("rejects a forced cache on an evacuation tile", [this]()

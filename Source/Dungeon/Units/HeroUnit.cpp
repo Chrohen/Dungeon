@@ -14,6 +14,12 @@ void AHeroUnit::SetHeroName(const FText& InName)
 	RefreshVisuals();
 }
 
+void AHeroUnit::InitializeUnit(UUnitDefinition* Def, FIntPoint Coord, int32 InUnitId)
+{
+	HeroId = FGuid::NewGuid();
+	Super::InitializeUnit(Def, Coord, InUnitId);
+}
+
 FText AHeroUnit::GetDisplayName() const
 {
 	if (!HeroName.IsEmpty())
