@@ -10,9 +10,8 @@
 class UButton;
 class UTextBlock;
 
-// Окно завершения боя (TD 7.6): награды и переход после победы, «Отряд погиб» после поражения.
-// //CURRENT-STAGE: все кнопки перезапускают бой через ADungeonBattleGameMode::RestartBattle.
-// Раскладка задаётся в WBP_BattleResult
+// Frozen results for victory, retreat and defeat. Native scrolling UMG layout.
+// Scenario travel stays disabled until an expedition consumer commits the result.
 UCLASS(Abstract)
 class DUNGEON_API UBattleResultWidget : public UUserWidget
 {

@@ -5,6 +5,7 @@
 #include "Input/BattleSelectionComponent.h"
 #include "UI/BattleResultWidget.h"
 #include "UI/BattleActionPanelWidget.h"
+#include "UI/BattleScenarioWidget.h"
 #include "UI/HeroPanelWidget.h"
 #include "UI/SquadPanelWidget.h"
 #include "UI/UIUtils.h"
@@ -15,6 +16,11 @@
 void UBattleHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	if (GetOwningPlayer() != nullptr && ScenarioPanel == nullptr)
+	{
+		ScenarioPanel = CreateWidget<UBattleScenarioWidget>(GetOwningPlayer());
+		if (ScenarioPanel != nullptr) { ScenarioPanel->AddToViewport(10); }
+	}
 	if (GetOwningPlayer() != nullptr && ActionPanel == nullptr)
 	{
 		ActionPanel = CreateWidget<UBattleActionPanelWidget>(GetOwningPlayer());
@@ -60,6 +66,7 @@ void UBattleHUDWidget::NativeConstruct()
 void UBattleHUDWidget::NativeDestruct()
 {
 	if (ActionPanel != nullptr) { ActionPanel->RemoveFromParent(); ActionPanel = nullptr; }
+	if (ScenarioPanel != nullptr) { ScenarioPanel->RemoveFromParent(); ScenarioPanel = nullptr; }
 	if (UBattleSubsystem* Battle = BoundBattle.Get())
 	{
 		Battle->OnBattleStarted.RemoveDynamic(this, &UBattleHUDWidget::OnBattleStarted);
@@ -129,6 +136,7 @@ void UBattleHUDWidget::OnBattleStarted()
 
 void UBattleHUDWidget::OnSelectionChanged(ESelectionState State, AHeroUnit* Hero, int32 AbilityIndex)
 {
+	if (BoundBattle.IsValid()) { UpdatePhase(BoundBattle->GetCurrentPhase()); }
 	// Панели подписаны сами; здесь им передаётся выбранный герой, кнопки способностей ловят выбор способности сами
 	HeroPanel->SetHero(Hero);
 	SquadPanel->SetSelectedHero(Hero);
@@ -141,13 +149,16 @@ void UBattleHUDWidget::OnHoveredUnitChanged(ADungeonUnit* Unit)
 
 void UBattleHUDWidget::UpdatePhase(EBattlePhase Phase)
 {
-	EndTurnButton->SetIsEnabled(Phase == EBattlePhase::PlayerTurn);
+	EndTurnButton->SetIsEnabled(Phase == EBattlePhase::PlayerTurn && (!BoundSelection.IsValid() || BoundSelection->GetState() != ESelectionState::ConfirmEvacuation));
 
 	FText Text;
 	switch (Phase)
 	{
 	case EBattlePhase::PlayerTurn:
 		Text = NSLOCTEXT("BattleHUD", "PlayerTurn", "Ваш ход");
+		break;
+	case EBattlePhase::Preparation:
+		Text = NSLOCTEXT("BattleHUD", "Preparation", "Подготовка");
 		break;
 	case EBattlePhase::None:
 	case EBattlePhase::Finished:

@@ -1,7 +1,15 @@
 #include "UI/BattleResultWidget.h"
+#include "Blueprint/WidgetTree.h"
 #include "Battle/BattleSubsystem.h"
+#include "Components/Border.h"
 #include "Components/Button.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/HorizontalBox.h"
+#include "Components/ScrollBox.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
 #include "Core/DungeonBattleGameMode.h"
 #include "Engine/World.h"
 #include "UI/UIUtils.h"
@@ -9,6 +17,27 @@
 void UBattleResultWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	// A scrolling result accommodates every survivor/loss on all three outcomes.
+	WidgetTree = NewObject<UWidgetTree>(this, TEXT("NativeResultTree"));
+	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>(); WidgetTree->RootWidget = Canvas;
+	UBorder* Dim = WidgetTree->ConstructWidget<UBorder>(); Dim->SetBrushColor(FLinearColor(0, 0, 0, .65f));
+	UCanvasPanelSlot* Full = Canvas->AddChildToCanvas(Dim); Full->SetAnchors(FAnchors(0, 0, 1, 1)); Full->SetOffsets(FMargin(0));
+	UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(); Panel->SetBrushColor(FLinearColor(.07f, .07f, .07f, 1.f)); Panel->SetPadding(FMargin(24.f));
+	UCanvasPanelSlot* Center = Canvas->AddChildToCanvas(Panel); Center->SetAnchors(FAnchors(.5f)); Center->SetAlignment(FVector2D(.5f)); Center->SetAutoSize(true);
+	UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(); Panel->SetContent(Box);
+	TitleText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("TitleText"));
+	TitleText->SetWrapTextAt(640.f); TitleText->SetMargin(FMargin(0, 0, 0, 16.f)); Box->AddChildToVerticalBox(TitleText);
+	USizeBox* Size = WidgetTree->ConstructWidget<USizeBox>(); Size->SetWidthOverride(660.f); Size->SetHeightOverride(360.f); Box->AddChildToVerticalBox(Size);
+	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(); Size->SetContent(Scroll);
+	RewardsText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("RewardsText"));
+	RewardsText->SetWrapTextAt(630.f); FSlateFontInfo Font = RewardsText->GetFont(); Font.Size = 16; RewardsText->SetFont(Font); Scroll->AddChild(RewardsText);
+	UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>(); Box->AddChildToVerticalBox(Buttons);
+	auto AddButton = [&](TObjectPtr<UButton>& Button, TObjectPtr<UTextBlock>& Text, const TCHAR* Name)
+	{
+		Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), Name);
+		Text = WidgetTree->ConstructWidget<UTextBlock>(); Text->SetMargin(FMargin(12.f)); Button->SetContent(Text); Buttons->AddChildToHorizontalBox(Button);
+	};
+	AddButton(PrimaryButton, PrimaryText, TEXT("PrimaryButton")); AddButton(SecondaryButton, SecondaryText, TEXT("SecondaryButton"));
 
 	PrimaryButton->OnClicked.AddUniqueDynamic(this, &UBattleResultWidget::OnPrimaryClicked);
 	SecondaryButton->OnClicked.AddUniqueDynamic(this, &UBattleResultWidget::OnSecondaryClicked);
@@ -128,8 +157,18 @@ void UBattleResultWidget::ShowScreen(EBattleResultScreen NewScreen)
 	if (FrozenResult.IsFinalized())
 	{
 		if (bRewards) { TitleText->SetText(NSLOCTEXT("BattleResult", "EvacuatedVictory", "Задача выполнена — отряд вышел")); }
-		RewardsText->SetVisibility(bTransition ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-		RewardsText->SetText(MakeFloorSummary(FrozenResult));
+		TitleText->SetVisibility(ESlateVisibility::HitTestInvisible);
+		if (bTransition) { TitleText->SetText(NSLOCTEXT("BattleResult", "PrototypeTransition", "Итоги этажа • прототип")); }
+		RewardsText->SetVisibility(ESlateVisibility::HitTestInvisible);
+		RewardsText->SetText(FText::Format(NSLOCTEXT("BattleResult", "PrototypeSummary", "{0}\n\nПереходы экспедиции и город пока не подключены. HP и награды показаны по итогам боя; распределение XP и зачисление добычи ещё не выполнены."), MakeFloorSummary(FrozenResult)));
+		PrimaryButton->SetIsEnabled(bRewards);
+		SecondaryButton->SetIsEnabled(false);
+		PrimaryButton->SetToolTipText(NSLOCTEXT("BattleResult", "UnavailableTravel", "Продолжение экспедиции требует системы экспедиции и применения итогов."));
+	}
+	else
+	{
+		if (!bRewards) { PrimaryText->SetText(NSLOCTEXT("BattleResult", "LegacyRestart", "Повторить бой (прототип)")); }
+		SecondaryText->SetText(NSLOCTEXT("BattleResult", "LegacyRestart", "Повторить бой (прототип)"));
 	}
 }
 
@@ -139,9 +178,8 @@ void UBattleResultWidget::OnPrimaryClicked()
 	{
 		UBattleSubsystem* Battle = DungeonUI::GetBattle(*this);
 		if (Battle == nullptr || Battle->GetFloorInstanceId() != FrozenResult.GetFloorInstanceId()) { return; }
-		if (Screen == EBattleResultScreen::Rewards) { Battle->BeginFloorTransition(); }
-		else { Battle->RequestFloorTransition(Screen == EBattleResultScreen::Transition ? EFloorTransitionRequest::Continue : EFloorTransitionRequest::ReturnToTown); }
-		ShowFloorResult(FrozenResult, Battle->GetFloorPhase(), Battle->GetFloorTransitionRequest());
+		// A local review screen must not save a travel request without an expedition consumer.
+		if (Screen == EBattleResultScreen::Rewards) { ShowScreen(EBattleResultScreen::Transition); }
 		return;
 	}
 	switch (Screen)
@@ -163,11 +201,6 @@ void UBattleResultWidget::OnSecondaryClicked()
 {
 	if (FrozenResult.IsFinalized())
 	{
-		if (UBattleSubsystem* Battle = DungeonUI::GetBattle(*this); Battle != nullptr && Battle->GetFloorInstanceId() == FrozenResult.GetFloorInstanceId() && Screen == EBattleResultScreen::Transition)
-		{
-			Battle->RequestFloorTransition(EFloorTransitionRequest::ReturnToTown);
-			ShowFloorResult(FrozenResult, Battle->GetFloorPhase(), Battle->GetFloorTransitionRequest());
-		}
 		return;
 	}
 	if (Screen == EBattleResultScreen::Transition)

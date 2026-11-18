@@ -10,6 +10,7 @@ class AHeroUnit;
 class ADungeonUnit;
 class UBattleResultWidget;
 class UBattleActionPanelWidget;
+class UBattleScenarioWidget;
 class UBattleSelectionComponent;
 class UBattleSubsystem;
 class UButton;
@@ -32,6 +33,8 @@ protected:
 private:
 	UPROPERTY(Transient)
 	TObjectPtr<UBattleActionPanelWidget> ActionPanel;
+	UPROPERTY(Transient)
+	TObjectPtr<UBattleScenarioWidget> ScenarioPanel;
 	UFUNCTION()
 	void OnEndTurnClicked();
 

@@ -6,6 +6,7 @@
 
 class ADungeonGridActor;
 class UBattlefieldConfig;
+class UFloorDefinition;
 
 // Точка входа боевого уровня: строит сетку, ставит камеру и запускает бой
 UCLASS(Blueprintable)
@@ -21,6 +22,9 @@ public:
 	// DA_Battlefield_Default
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Battle")
 	TObjectPtr<UBattlefieldConfig> BattlefieldConfig;
+	// Optional scenario floor; unset retains the legacy battle for debugging.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Battle")
+	TObjectPtr<UFloorDefinition> FloorDefinition;
 
 	// BP_DungeonGridActor
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Battle")
@@ -46,8 +50,7 @@ public:
 	// Menu and battle worlds must use the same slot policy.
 	static FString ResolveSaveSlot(const UWorld* World, const FString& BaseSlot);
 
-	// //CURRENT-STAGE: перезапускает бой на том же поле (StartBattle с теми же конфигом и актёром сетки).
-	// Его вызывают все кнопки окна завершения боя. Без конфига или поля пишет ошибку и ничего не делает
+	// Explicit legacy/debug restart. Scenario floors reject this operation.
 	UFUNCTION(BlueprintCallable, Category = "Battle")
 	void RestartBattle();
 

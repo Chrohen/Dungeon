@@ -2,11 +2,14 @@
 #include "Battle/BattleSubsystem.h"
 #include "Core/BattleCameraPawn.h"
 #include "Data/BattlefieldConfig.h"
+#include "Data/FloorDefinition.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Grid/DungeonGridActor.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/PackageName.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Save/DungeonSaveStorage.h"
 
 ADungeonBattleGameMode::ADungeonBattleGameMode()
@@ -17,6 +20,8 @@ ADungeonBattleGameMode::ADungeonBattleGameMode()
 void ADungeonBattleGameMode::StartPlay()
 {
 	Super::StartPlay();
+	if (FParse::Param(FCommandLine::Get(), TEXT("DungeonNoSave"))) { bAutoSaveEnabled = false; bResumeSavedBattle = false; }
+	if (FloorDefinition != nullptr) { BattlefieldConfig = FloorDefinition->Battlefield; }
 
 	if (BattlefieldConfig == nullptr || GridActorClass == nullptr)
 	{
@@ -76,7 +81,12 @@ void ADungeonBattleGameMode::StartPlay()
 		UE_LOG(LogDungeonBattle, Warning, TEXT("The saved battle could not be loaded. Autosave is disabled until RestartBattle."));
 	}
 	CenterCamera();
-	Battle->StartBattle(BattlefieldConfig, Grid);
+	if (FloorDefinition != nullptr)
+	{
+		FString Error;
+		if (!Battle->StartFloor(FloorDefinition, Grid, Error)) { UE_LOG(LogDungeonBattle, Error, TEXT("StartFloor failed: %s"), *Error); }
+	}
+	else { Battle->StartBattle(BattlefieldConfig, Grid); }
 }
 
 void ADungeonBattleGameMode::CenterCamera() const
@@ -131,7 +141,12 @@ void ADungeonBattleGameMode::RestartBattle()
 		return;
 	}
 
-	// //CURRENT-STAGE: следующий этаж и возвращение в город пока перезапускают тот же бой
+	if (Battle->GetFloorDefinition() != nullptr)
+	{
+		UE_LOG(LogDungeonBattle, Warning, TEXT("RestartBattle is only available for legacy battles. Scenario results require an expedition transition."));
+		return;
+	}
+	// Explicit legacy/debug restart.
 	Battle->ConfigureAutoSave(GetSaveSlot(), bAutoSaveEnabled && !GIsAutomationTesting);
 	GridActor->BuildFromConfig(BattlefieldConfig);
 	Battle->StartBattle(BattlefieldConfig, GridActor);

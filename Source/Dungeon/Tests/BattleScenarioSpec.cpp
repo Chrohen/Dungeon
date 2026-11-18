@@ -5,10 +5,16 @@
 #include "Battle/InteractAction.h"
 #include "Battle/UseAbilityAction.h"
 #include "Data/AbilityDefinition.h"
+#include "Data/BattleRulesConfig.h"
 #include "Data/FloorDefinition.h"
 #include "Data/MonsterDefinition.h"
 #include "Data/ScenarioDefinition.h"
 #include "Grid/DungeonGridActor.h"
+#include "Grid/GridHighlightComponent.h"
+#include "Grid/ScenarioPresentationComponent.h"
+#include "Objectives/ObjectiveObject.h"
+#include "Components/StaticMeshComponent.h"
+#include "UI/BattleScenarioWidget.h"
 #include "Kismet/GameplayStatics.h"
 #include "Save/DungeonSaveGame.h"
 #include "Save/DungeonSaveStorage.h"
@@ -134,6 +140,45 @@ void FBattleScenarioSpec::Define()
 		TestFalse("mechanism invulnerable", Battle->FindObjectById(12)->bDamageable);
 		TestEqual("heroes must still evacuate", Battle->GetResult(), EBattleResult::None);
 		TestEqual("no end notification", Recorder->EndedResults.Num(), 0);
+	});
+	It("reconciles visible objects and zones and reads task progress without executing actions", [this]()
+	{
+		World.GetGrid()->DispatchBeginPlay();
+		Passage(); if (!Start()) { return; }
+		UScenarioPresentationComponent* Presentation = World.GetGrid()->GetScenarioPresentation();
+		AObjectiveObject* Mechanism = Presentation->FindObject(12);
+		if (!TestNotNull("mechanism actor", Mechanism)) { return; }
+		TestEqual("separate identity", Mechanism->GetObjectId(), 12);
+		TestTrue("initial task", UBattleScenarioWidget::MakeSummary(*Battle).ToString().Contains(TEXT("Открытие: 0/2")));
+		TestEqual("entrance markers", World.GetGrid()->GetHighlight()->GetLayerTileCount(EGridHighlightLayer::Entrance), 2);
+		TestEqual("exit markers", World.GetGrid()->GetHighlight()->GetLayerTileCount(EGridHighlightLayer::ForwardExit), 2);
+		Presentation->Refresh(); TestTrue("refresh reuses actor", Presentation->FindObject(12) == Mechanism);
+		if (!ActivateBoth()) { return; }
+		Battle->EndPlayerTurn();
+		TestTrue("one of two shown", UBattleScenarioWidget::MakeSummary(*Battle).ToString().Contains(TEXT("Открытие: 1/2")));
+		Battle->EndPlayerTurn();
+		TestTrue("exit open shown", UBattleScenarioWidget::MakeSummary(*Battle).ToString().Contains(TEXT("Выход открыт")));
+		TestFalse("display did not evacuate", Battle->IsBattleOver());
+		TStrongObjectPtr<UDungeonSaveGame> Save(NewObject<UDungeonSaveGame>()); FString Error;
+		TestTrue("capture", Battle->CaptureSave(*Save, Error));
+		TestTrue("restore", Battle->RestoreSave(*Save, World.GetGrid(), Error));
+		TestNotNull("restored representation", Presentation->FindObject(12));
+		TestTrue("restored task", UBattleScenarioWidget::MakeSummary(*Battle).ToString().Contains(TEXT("Выход открыт")));
+	});
+	It("validates and starts the supplied playable presentation floor", [this]()
+	{
+		World.GetGrid()->DispatchBeginPlay();
+		UFloorDefinition* Asset = LoadObject<UFloorDefinition>(nullptr, TEXT("/Game/Data/Scenarios/DA_Floor_Passage.DA_Floor_Passage"));
+		if (!TestNotNull("floor asset", Asset)) { return; }
+		TStrongObjectPtr<UFloorDefinition> Copy(DuplicateObject<UFloorDefinition>(Asset, GetTransientPackage()));
+		Copy->Battlefield = DuplicateObject<UBattlefieldConfig>(Asset->Battlefield, GetTransientPackage());
+		Copy->Battlefield->Rules = DuplicateObject<UBattleRulesConfig>(Asset->Battlefield->Rules, GetTransientPackage());
+		Copy->Battlefield->Rules->MonsterActionDelay = 0.f;
+		FString Error; TestTrue(FString::Printf(TEXT("start asset: %s"), *Error), Battle->StartFloor(Copy.Get(), World.GetGrid(), Error));
+		TestEqual("scenario objects", Battle->GetObjects().Num(), 4);
+		TestEqual("finite schedule", Battle->GetTotalWaves(), 3);
+		TestEqual("ready for input", Battle->GetCurrentPhase(), EBattlePhase::PlayerTurn);
+		TestNotNull("object representation", World.GetGrid()->GetScenarioPresentation()->FindObject(2));
 	});
 	It("retains activated seals when the activating hero moves or dies", [this]()
 	{

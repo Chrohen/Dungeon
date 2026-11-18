@@ -107,6 +107,7 @@ void UBattleSubsystem::PrepareScheduledSpawns(int32 Round)
 			PendingSpawns.Add(Pending);
 		}
 	}
+	OnSpawnQueueChanged.Broadcast();
 }
 
 bool UBattleSubsystem::ResolveScheduledSpawns()
@@ -136,6 +137,7 @@ bool UBattleSubsystem::ResolveScheduledSpawns()
 	}
 	PendingSpawns = MoveTemp(Deferred);
 	SpawnReservations.Reset();
+	OnSpawnQueueChanged.Broadcast();
 	CurrentWave = NextWaveIndex;
 	OnWaveChanged.Broadcast(CurrentWave, TotalWaves);
 	RefreshScenario();

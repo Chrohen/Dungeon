@@ -4,6 +4,7 @@
 #include "Data/TileTypeDefinition.h"
 #include "Grid/BattleOverlayComponent.h"
 #include "Grid/GridHighlightComponent.h"
+#include "Grid/ScenarioPresentationComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -34,6 +35,8 @@ ADungeonGridActor::ADungeonGridActor()
 
 	Overlay = CreateDefaultSubobject<UBattleOverlayComponent>(TEXT("Overlay"));
 	Overlay->SetupAttachment(Root);
+	ScenarioPresentation = CreateDefaultSubobject<UScenarioPresentationComponent>(TEXT("ScenarioPresentation"));
+	ScenarioPresentation->SetupAttachment(Root);
 }
 
 void ADungeonGridActor::BuildFromConfig(UBattlefieldConfig* InConfig)

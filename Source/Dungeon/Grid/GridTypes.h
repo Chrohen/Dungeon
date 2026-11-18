@@ -28,10 +28,13 @@ enum class EGridHighlightLayer : uint8
 	Targetable,
 	AreaEdge,
 	AreaCenter,
-	Threat
+	Threat,
+	Entrance,
+	ForwardExit,
+	SpawnWarning
 };
 // Перебор слоёв в порядке перечисления. Новый слой добавляется в конец и в границу диапазона
-ENUM_RANGE_BY_FIRST_AND_LAST(EGridHighlightLayer, EGridHighlightLayer::Hover, EGridHighlightLayer::Threat);
+ENUM_RANGE_BY_FIRST_AND_LAST(EGridHighlightLayer, EGridHighlightLayer::Hover, EGridHighlightLayer::SpawnWarning);
 
 // Прямоугольник области появления: отступ слева, отступ сверху, ширина, высота
 USTRUCT(BlueprintType)

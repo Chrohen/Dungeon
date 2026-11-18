@@ -4,6 +4,7 @@
 #include "InputTypes.generated.h"
 
 class ADungeonUnit;
+class AObjectiveObject;
 
 UENUM(BlueprintType)
 enum class ESelectionState : uint8
@@ -33,4 +34,8 @@ struct FCursorTarget
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	TWeakObjectPtr<ADungeonUnit> Unit;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 ObjectId = INDEX_NONE;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TWeakObjectPtr<AObjectiveObject> Object;
 };

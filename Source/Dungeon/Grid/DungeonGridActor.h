@@ -11,6 +11,7 @@ class UBoxComponent;
 class UGridHighlightComponent;
 class UInstancedStaticMeshComponent;
 class UTileTypeDefinition;
+class UScenarioPresentationComponent;
 
 // Показывает сетку на уровне и хранит FGridModel
 UCLASS(Blueprintable)
@@ -42,6 +43,7 @@ public:
 	UBattleOverlayComponent* GetOverlay() const { return Overlay; }
 
 	float GetTileSize() const { return TileSize; }
+	UScenarioPresentationComponent* GetScenarioPresentation() const { return ScenarioPresentation; }
 
 private:
 	friend class UBattleSubsystem;
@@ -73,6 +75,8 @@ private:
 	// Намерения монстров и предпросмотр способностей
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Grid", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UBattleOverlayComponent> Overlay;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Grid", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UScenarioPresentationComponent> ScenarioPresentation;
 
 	float TileSize = 100.f;
 };

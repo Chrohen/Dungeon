@@ -230,7 +230,7 @@ bool UBattleOverlayComponent::GetShownPreview(ADungeonUnit* Unit, int32& OutLost
 bool UBattleOverlayComponent::GetShownObjectPreview(int32 ObjectId, int32& OutLostHP, bool& bOutDestroyed) const
 {
 	const FObjectPreview* Preview = AbilityObjectPreviews.Find(ObjectId);
-	if (Preview == nullptr) { Preview = FocusObjectPreviews.Find(ObjectId); }
+	if (Preview == nullptr && !bAbilityPreviewShown) { Preview = FocusObjectPreviews.Find(ObjectId); }
 	if (Preview == nullptr) { return false; }
 	OutLostHP = Preview->LostHP;
 	bOutDestroyed = Preview->bDestroyed;
@@ -669,11 +669,7 @@ void UBattleOverlayComponent::CollectPreviews(const FAbilityOutcome& Outcome, FP
 void UBattleOverlayComponent::RefreshHealthPreviews()
 {
 	// Предпросмотр способности героя важнее фокуса на монстре
-	FPreviewMap Desired = FocusPreviews;
-	for (const TPair<TWeakObjectPtr<ADungeonUnit>, FUnitPreview>& Pair : AbilityPreviews)
-	{
-		Desired.Add(Pair.Key, Pair.Value);
-	}
+	FPreviewMap Desired = bAbilityPreviewShown ? AbilityPreviews : FocusPreviews;
 
 	for (auto It = AppliedPreviews.CreateIterator(); It; ++It)
 	{
@@ -760,8 +756,7 @@ void UBattleOverlayComponent::RefreshLabels()
 {
 	Labels = IntentLabels;
 	Labels.Append(PreviewLabels);
-	TMap<int32, FObjectPreview> ObjectPreviews = FocusObjectPreviews;
-	for (const auto& Pair : AbilityObjectPreviews) { ObjectPreviews.Add(Pair.Key, Pair.Value); }
+	TMap<int32, FObjectPreview> ObjectPreviews = bAbilityPreviewShown ? AbilityObjectPreviews : FocusObjectPreviews;
 	if (const ADungeonGridActor* Grid = GetGrid())
 	{
 		TArray<int32> Ids;
@@ -780,6 +775,7 @@ void UBattleOverlayComponent::RefreshLabels()
 		}
 	}
 
+	OnPresentationChanged.Broadcast();
 	// Без класса виджета подписи пропускаются
 	if (TileLabelClass == nullptr)
 	{

@@ -24,6 +24,12 @@ UGridHighlightComponent::UGridHighlightComponent()
 	{
 		PlaneMesh = PlaneFinder.Object;
 	}
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Entrance(TEXT("/Game/Grid/Scenario/M_Entrance"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Exit(TEXT("/Game/Grid/Scenario/M_ForwardExit"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Spawn(TEXT("/Game/Grid/Scenario/M_SpawnWarning"));
+	LayerMaterials.Add(EGridHighlightLayer::Entrance, Entrance.Object);
+	LayerMaterials.Add(EGridHighlightLayer::ForwardExit, Exit.Object);
+	LayerMaterials.Add(EGridHighlightLayer::SpawnWarning, Spawn.Object);
 }
 
 void UGridHighlightComponent::OnRegister()
@@ -147,7 +153,9 @@ UMaterialInterface* UGridHighlightComponent::GetLayerMaterial(EGridHighlightLaye
 	case EGridHighlightLayer::Reachable:
 		return ReachableMaterial;
 	default:
-		return LayerMaterials.FindRef(Layer);
+		if (UMaterialInterface* Material = LayerMaterials.FindRef(Layer)) { return Material; }
+		// Existing grid Blueprints may serialize the pre-scenario map in full.
+		return Layer >= EGridHighlightLayer::Entrance ? GetDefault<UGridHighlightComponent>()->LayerMaterials.FindRef(Layer) : nullptr;
 	}
 }
 

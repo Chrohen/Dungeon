@@ -1,4 +1,5 @@
 #include "UI/HeroCardWidget.h"
+#include "Battle/BattleSubsystem.h"
 #include "Components/Button.h"
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
@@ -45,8 +46,13 @@ void UHeroCardWidget::Refresh()
 	SelectButton->SetIsEnabled(Unit->IsOnField());
 	if (Unit->Presence == EHeroBattlePresence::Evacuated)
 	{
-		NameText->SetText(FText::Format(NSLOCTEXT("HeroCard", "Evacuated", "{0} — эвакуирован"), Unit->GetDisplayName()));
+		const UBattleSubsystem* Battle = DungeonUI::GetBattle(*this);
+		NameText->SetText(FText::Format(NSLOCTEXT("HeroCard", "EvacuatedDirection", "{0} — эвакуирован {1}"), Unit->GetDisplayName(),
+			Battle != nullptr && Battle->GetEvacuationState().Direction == EEvacuationDirection::Forward
+			? NSLOCTEXT("HeroCard", "Forward", "вперёд") : NSLOCTEXT("HeroCard", "Entrance", "ко входу")));
 	}
+	MoveMark->SetToolTipText(NSLOCTEXT("HeroCard", "MoveResource", "Перемещение"));
+	AbilityMark->SetToolTipText(NSLOCTEXT("HeroCard", "ActionResource", "Общее действие: способность, взаимодействие или эвакуация"));
 }
 
 void UHeroCardWidget::SetSelected(bool bSelected)

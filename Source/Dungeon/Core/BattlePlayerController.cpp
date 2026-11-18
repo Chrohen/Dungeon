@@ -5,7 +5,12 @@
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Layout/WidgetPath.h"
+#include "Widgets/SWidget.h"
 #include "Grid/DungeonGridActor.h"
+#include "Grid/ScenarioPresentationComponent.h"
+#include "Objectives/ObjectiveObject.h"
 #include "Input/BattleSelectionComponent.h"
 #include "UI/BattleHUDWidget.h"
 #include "Units/DungeonUnit.h"
@@ -14,6 +19,18 @@ namespace
 {
 	// Длина луча из курсора
 	constexpr float CursorTraceDistance = 100000.f;
+	bool IsPointerOverUI()
+	{
+		if (!FSlateApplication::IsInitialized()) { return false; }
+		FSlateApplication& Slate = FSlateApplication::Get();
+		const FWidgetPath Path = Slate.LocateWindowUnderMouse(Slate.GetCursorPos(), Slate.GetInteractiveTopLevelWindows(), true);
+		for (int32 Index = 0; Index < Path.Widgets.Num(); ++Index)
+		{
+			const FArrangedWidget& Widget = Path.Widgets[Index];
+			if (Widget.Widget->GetType() == FName(TEXT("SObjectWidget"))) { return true; }
+		}
+		return false;
+	}
 }
 
 ABattlePlayerController::ABattlePlayerController()
@@ -97,11 +114,11 @@ void ABattlePlayerController::PlayerTick(float DeltaTime)
 		return;
 	}
 
-	const FCursorTarget Target = ResolveCursorTarget();
+	const FCursorTarget Target = IsPointerOverUI() ? FCursorTarget() : ResolveCursorTarget();
 	// Наведение обрабатывается при смене клетки, bOnGrid или юнита под курсором
 	const bool bChanged = Target.bOnGrid != LastHoverTarget.bOnGrid
 		|| (Target.bOnGrid && Target.Tile != LastHoverTarget.Tile)
-		|| Target.Unit != LastHoverTarget.Unit;
+		|| Target.Unit != LastHoverTarget.Unit || Target.ObjectId != LastHoverTarget.ObjectId;
 	if (bChanged)
 	{
 		LastHoverTarget = Target;
@@ -165,11 +182,26 @@ FCursorTarget ABattlePlayerController::ResolveCursorTarget() const
 		}
 	}
 
+	// Model picking is independent of the grid plane used by right-click commands.
+	if (World->LineTraceSingleByChannel(Hit, Origin, End, ECC_Objective))
+	{
+		Result.Object = Cast<AObjectiveObject>(Hit.GetActor());
+		if (Result.Object.IsValid()) { Result.ObjectId = Result.Object->GetObjectId(); }
+	}
+	else if (Result.bOnGrid)
+	{
+		if (const FGridObjectOccupant* Object = Grid->GetModel().GetObjectOccupant(Result.Tile))
+		{
+			Result.ObjectId = Object->ObjectId;
+			Result.Object = Grid->GetScenarioPresentation()->FindObject(Result.ObjectId);
+		}
+	}
 	return Result;
 }
 
 void ABattlePlayerController::OnSelectTriggered(const FInputActionValue& Value)
 {
+	if (IsPointerOverUI()) { return; }
 	if (Selection != nullptr)
 	{
 		Selection->HandleSelect(ResolveCursorTarget());
@@ -178,6 +210,7 @@ void ABattlePlayerController::OnSelectTriggered(const FInputActionValue& Value)
 
 void ABattlePlayerController::OnConfirmTriggered(const FInputActionValue& Value)
 {
+	if (IsPointerOverUI()) { return; }
 	if (Selection != nullptr)
 	{
 		Selection->HandleConfirm(ResolveCursorTarget());

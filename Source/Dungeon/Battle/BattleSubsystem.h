@@ -61,6 +61,7 @@ public:
 	const FScenarioState& GetScenario() const { return Scenario; }
 	bool SetObjectDamageable(int32 ObjectId, bool bDamageable);
 	const FCacheState& GetCacheState() const { return Cache; }
+	const UFloorDefinition* GetFloorDefinition() const { return Floor; }
 	const FGuid& GetFloorInstanceId() const { return FloorInstanceId; }
 	const TArray<FPendingSpawn>& GetPendingSpawns() const { return PendingSpawns; }
 	const TMap<FIntPoint, int32>& GetSpawnReservations() const { return SpawnReservations; }
@@ -217,6 +218,8 @@ public:
 	FOnBattleObjectChanged OnObjectDestroyed;
 	UPROPERTY(BlueprintAssignable)
 	FOnBattleScenarioChanged OnScenarioChanged;
+	UPROPERTY(BlueprintAssignable)
+	FOnBattleScenarioChanged OnSpawnQueueChanged;
 	UPROPERTY(BlueprintAssignable)
 	FOnBattleHeroEvacuated OnHeroEvacuated;
 	UPROPERTY(BlueprintAssignable)

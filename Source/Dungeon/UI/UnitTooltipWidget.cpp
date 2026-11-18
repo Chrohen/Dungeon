@@ -61,7 +61,20 @@ void UUnitTooltipWidget::Refresh()
 	const UBattleSubsystem* Battle = BoundBattle.Get();
 	if (Monster != nullptr && Battle != nullptr)
 	{
-		IntentText->SetText(MakeIntentText(*Monster, Battle->GetIntentViews()));
+		FString Details = MakeIntentText(*Monster, Battle->GetIntentViews()).ToString();
+		Details += Monster->GetBehaviorProfile().PrimaryTarget == EAIPrimaryTarget::ProtectedObject
+			? TEXT("\nПрофиль: разрушитель") : TEXT("\nПрофиль: преследователь");
+		const FIntentView* View = Battle->GetIntentViews().FindByPredicate([Monster](const FIntentView& Candidate) { return Candidate.Monster.Get() == Monster; });
+		if (View != nullptr)
+		{
+			Details += FString::Printf(TEXT("\nЦель намерения: (%d,%d)"), View->Cast.TargetPoint.X, View->Cast.TargetPoint.Y);
+			const FBattleSimState Sim = Battle->MakeSimState();
+			if (const FObjectiveObjectState* Object = Sim.FindObjectAt(View->Cast.TargetPoint))
+			{
+				Details += FString::Printf(TEXT(" • объект #%d"), Object->ObjectId);
+			}
+		}
+		IntentText->SetText(FText::FromString(Details));
 		IntentText->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 	else

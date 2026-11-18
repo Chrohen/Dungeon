@@ -261,7 +261,7 @@ void FGridActorSpec::Define()
 					TestTrue("transient", Ism->HasAnyFlags(RF_Transient));
 				}
 			}
-			TestEqual("ISM count", IsmCount, 6);
+			TestEqual("ISM count", IsmCount, 9);
 		});
 
 		It("lifts every layer by LayerHeightStep and sorts translucent layers in layer order", [this]()

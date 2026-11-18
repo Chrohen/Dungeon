@@ -87,7 +87,7 @@ void UBattleSelectionComponent::EndPlay(const EEndPlayReason::Type EndPlayReason
 void UBattleSelectionComponent::HandleSelect(const FCursorTarget& Target)
 {
 	FNotifyScope Scope(*this);
-	if (State == ESelectionState::Locked)
+	if (State == ESelectionState::Locked || State == ESelectionState::ConfirmEvacuation)
 	{
 		return;
 	}
@@ -308,7 +308,7 @@ void UBattleSelectionComponent::SelectAbility(int32 Index)
 void UBattleSelectionComponent::SelectHeroFromCard(AHeroUnit* Hero)
 {
 	FNotifyScope Scope(*this);
-	if (State == ESelectionState::Locked || !IsValid(Hero) || !Hero->IsOnField())
+	if (State == ESelectionState::Locked || State == ESelectionState::ConfirmEvacuation || !IsValid(Hero) || !Hero->IsOnField())
 	{
 		return;
 	}

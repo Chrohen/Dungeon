@@ -40,6 +40,7 @@ class DUNGEON_API UBattleOverlayComponent : public USceneComponent
 
 public:
 	UBattleOverlayComponent();
+	FSimpleMulticastDelegate OnPresentationChanged;
 
 	// Слой Threat - все клетки областей; подпись урона - сумма TileDamage всех намерений по клетке; стрелка от монстра
 	// к точке цели; короткие стрелки PushMarks; номер Order на делениях монстра, у монстров без намерения номер снимается.
@@ -83,6 +84,7 @@ public:
 	bool GetShownObjectPreview(int32 ObjectId, int32& OutLostHP, bool& bOutDestroyed) const;
 	bool WillFailObjective() const { return bAbilityPreviewShown ? bAbilityObjectiveFailure : bFocusObjectiveFailure; }
 	const TArray<FIntentView>& GetShownIntents() const { return Views; }
+	bool HasAbilityPreview() const { return bAbilityPreviewShown; }
 
 	// WBP_TileLabel: число урона или значок удара с числом на клетке. Без класса подписи пропускаются
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Overlay")

@@ -526,6 +526,20 @@ void FBattleOverlaySpec::Define()
 			TestEqual("center", Highlight->GetLayerTileCount(EGridHighlightLayer::AreaCenter), 0);
 			TestEqual("edge", Highlight->GetLayerTileCount(EGridHighlightLayer::AreaEdge), 1);
 		});
+		It("keeps threat frames while an empty hero preview suppresses focused enemy HP loss", [this]()
+		{
+			if (!Start()) return;
+			FIntentView View = MakeView(First, 1, Hero->GridPosition, {});
+			AddDamage(View.Preview, Hero, 2);
+			Overlay->ShowIntents({View}); Overlay->SetFocus(First, {});
+			TestTrue("focused enemy damage", IsPreviewed(Hero, 2, false));
+			Overlay->ShowAbilityPreview(MakeOutcome(Hero, Hero->GridPosition, {}));
+			int32 Lost = 0; bool bDie = false;
+			TestFalse("hero preview has precedence even with no damage", Overlay->GetShownPreview(Hero, Lost, bDie));
+			TestEqual("threat frame retained", Highlight->GetLayerTileCount(EGridHighlightLayer::Threat), 1);
+			TestEqual("hero fill present on same tile", Highlight->GetLayerTileCount(EGridHighlightLayer::AreaCenter), 1);
+			Overlay->ClearAbilityPreview(); TestTrue("focus restored", IsPreviewed(Hero, 2, false));
+		});
 
 		It("draws the flight line from the source to the actual target point for a projectile only", [this]()
 		{

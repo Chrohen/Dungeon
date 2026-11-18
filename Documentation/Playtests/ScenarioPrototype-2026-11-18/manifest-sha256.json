@@ -1,0 +1,20 @@
+{
+  "Content/Data/Scenarios/DA_Battlefield_Passage.uasset": "643e65dd93ac0ff1ea11c6f68904b91c4575c4420f2b32c1e9496d8bd1e5eb91",
+  "Content/Data/Scenarios/DA_Floor_Passage.uasset": "8a56aef49c1347c0189134cedc1c140743585e7885e2af7aab42c52f4e2569af",
+  "Content/Data/Scenarios/DA_Scenario_Passage.uasset": "6959e4f967a9ed3575a7e78e6539eacc2f3c86e02f910695ffaa790deeabedfb",
+  "Content/Data/Scenarios/S2/DA_Ability_Fireball_S2.uasset": "7b6cafbc9fbcf6969adfd21bd2790ecbbd91004cd7f3987ed9a2c5ee5bc71abf",
+  "Content/Data/Scenarios/S2/DA_Ability_Lunge_S2.uasset": "c02b5aff70f34366990c071be838c293110cf720ff4592578a71b2f7af40f459",
+  "Content/Data/Scenarios/S2/DA_Ability_ShieldBash_S2.uasset": "e440e8db8ad073ba809873ab5b2682047dd85feba058664c282fad58c739aef2",
+  "Content/Data/Scenarios/S2/DA_Ability_Strike_Mage_S2.uasset": "4ff7f1ed9430941a18dd497ef4158377504a90ad28cad6a7d84171e1151c22ed",
+  "Content/Data/Scenarios/S2/DA_Ability_Strike_Minion_S2.uasset": "1cdc746158c896883c1a58d955a27a55ee892ee612dd56cc1a80281aff7efa6c",
+  "Content/Data/Scenarios/S2/DA_Ability_Strike_Warrior_S2.uasset": "1098cae30928bd3d7b0690bc16d43244b9371ef041778dd949244f67349509b2",
+  "Content/Data/Scenarios/S2/DA_Hero_Knight_S2.uasset": "e9722b45b6898ca91c83c0a1d773b47897de98624124feb3ad90d4b3cf0805e8",
+  "Content/Data/Scenarios/S2/DA_Hero_Mage_S2.uasset": "d978a97b1bf74f97700d70f2a82a0fd7c9f079f5cbf04a0e643887be58e559bd",
+  "Content/Data/Scenarios/S2/DA_Hero_Ranger_S2.uasset": "71dab6fa7852be33f6159745e16ed07c5805e6e539440d0ef121a0f63a8cc8bf",
+  "Content/Data/Scenarios/S2/DA_Monster_SkeletonMage_S2.uasset": "c02f374830512871e254a58feedfced0aac255c724cf8d8241aa06e08965f854",
+  "Content/Data/Scenarios/S2/DA_Monster_SkeletonMinion_S2.uasset": "e562465d3de901d00d4820cd3f0737c0a8fb0bc0bdf6d4287862f5d59997bf65",
+  "Content/Data/Scenarios/S2/DA_Monster_SkeletonWarrior_S2.uasset": "eb64a9c6253d012f9f949bf9ace74bf6cb5c2e55a6a6600c02b8752951e3ac3f",
+  "Content/Data/DA_BattleRules.uasset": "6d4d1aebf1c1eb95f3493d324061c4e56ca1b2ed4e97ed89730f727b0804e5e4",
+  "Scripts/create_scenario_presentation.py": "754a1aebe446892f4d95c61bd7af9a1665863b7f19758c1dd3d2d717591d02bc",
+  "Source/Dungeon/Tests/ScenarioPrototypePlaythroughSpec.cpp": "d00124e49d5309f7e5c47ddd520c33f5ab08d0031537650f1b908e2e6448ccec"
+}

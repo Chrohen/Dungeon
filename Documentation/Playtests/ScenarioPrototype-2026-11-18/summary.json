@@ -1,0 +1,294 @@
+[
+  {
+    "run": "6101-concentrated-no-cache-normal",
+    "seed": "6101",
+    "result": "Victory",
+    "round": "4",
+    "mechanismHP": "3",
+    "cacheOpened": "0",
+    "survivors": "3",
+    "fallen": "0",
+    "XP-sixths": "42",
+    "waves": "2",
+    "queue": "2",
+    "finalHP": "6/4/3",
+    "livingMonsters": 1,
+    "maxDiameterBeforeTaskEnd": 3,
+    "deferredAtFinish": 0,
+    "exitOpenedAfterRound": "3",
+    "failedDuringRound": "—",
+    "rewardFacts": "REWARD FACTS mainEligible=1 mainGold=0 cacheRetained=0; unallocatedXP-sixths=42; no expedition commit/travel performed",
+    "seals": [
+      [
+        "R1",
+        "U4 INTERACT object0 at (3,2)"
+      ],
+      [
+        "R2",
+        "U5 INTERACT object1 at (5,5)"
+      ]
+    ],
+    "journalSha256": "446ad748cab9436f27d5667764c0386dd94fb262d8ac2c47ed52cf9d73fdeb36"
+  },
+  {
+    "run": "6101-concentrated-cache-normal",
+    "seed": "6101",
+    "result": "Victory",
+    "round": "6",
+    "mechanismHP": "4",
+    "cacheOpened": "1",
+    "survivors": "3",
+    "fallen": "0",
+    "XP-sixths": "54",
+    "waves": "3",
+    "queue": "0",
+    "finalHP": "6/4/3",
+    "livingMonsters": 2,
+    "maxDiameterBeforeTaskEnd": 3,
+    "deferredAtFinish": 0,
+    "exitOpenedAfterRound": "4",
+    "failedDuringRound": "—",
+    "rewardFacts": "REWARD FACTS mainEligible=1 mainGold=0 cacheRetained=1; unallocatedXP-sixths=54; no expedition commit/travel performed",
+    "seals": [
+      [
+        "R1",
+        "U4 INTERACT object0 at (3,2)"
+      ],
+      [
+        "R3",
+        "U5 INTERACT object1 at (5,5)"
+      ]
+    ],
+    "journalSha256": "a40bb76bf057a1b70a1d97bace7f672c6999bd1de15096e5cab55e172414cb77"
+  },
+  {
+    "run": "6101-split-no-cache-normal",
+    "seed": "6101",
+    "result": "Victory",
+    "round": "9",
+    "mechanismHP": "6",
+    "cacheOpened": "0",
+    "survivors": "3",
+    "fallen": "0",
+    "XP-sixths": "84",
+    "waves": "3",
+    "queue": "0",
+    "finalHP": "6/4/3",
+    "livingMonsters": 0,
+    "maxDiameterBeforeTaskEnd": 5,
+    "deferredAtFinish": 0,
+    "exitOpenedAfterRound": "8",
+    "failedDuringRound": "—",
+    "rewardFacts": "REWARD FACTS mainEligible=1 mainGold=0 cacheRetained=0; unallocatedXP-sixths=84; no expedition commit/travel performed",
+    "seals": [
+      [
+        "R2",
+        "U4 INTERACT object1 at (5,5)"
+      ],
+      [
+        "R7",
+        "U3 INTERACT object0 at (3,2)"
+      ]
+    ],
+    "journalSha256": "6b4a4c2d6fd80628175794196e7cc1ed043ba5f5fb6af7a2982a802a9a16a315"
+  },
+  {
+    "run": "6101-split-cache-normal",
+    "seed": "6101",
+    "result": "Victory",
+    "round": "9",
+    "mechanismHP": "6",
+    "cacheOpened": "1",
+    "survivors": "3",
+    "fallen": "0",
+    "XP-sixths": "84",
+    "waves": "3",
+    "queue": "0",
+    "finalHP": "6/4/3",
+    "livingMonsters": 0,
+    "maxDiameterBeforeTaskEnd": 5,
+    "deferredAtFinish": 0,
+    "exitOpenedAfterRound": "8",
+    "failedDuringRound": "—",
+    "rewardFacts": "REWARD FACTS mainEligible=1 mainGold=0 cacheRetained=1; unallocatedXP-sixths=84; no expedition commit/travel performed",
+    "seals": [
+      [
+        "R2",
+        "U4 INTERACT object1 at (5,5)"
+      ],
+      [
+        "R7",
+        "U3 INTERACT object0 at (3,2)"
+      ]
+    ],
+    "journalSha256": "0d311a0da4c2bdaa0f541d0fa14ddebc7226153f028ccf762609338671b946e6"
+  },
+  {
+    "run": "6102-concentrated-no-cache-normal",
+    "seed": "6102",
+    "result": "Victory",
+    "round": "4",
+    "mechanismHP": "1",
+    "cacheOpened": "0",
+    "survivors": "3",
+    "fallen": "0",
+    "XP-sixths": "48",
+    "waves": "2",
+    "queue": "2",
+    "finalHP": "6/4/3",
+    "livingMonsters": 1,
+    "maxDiameterBeforeTaskEnd": 3,
+    "deferredAtFinish": 0,
+    "exitOpenedAfterRound": "3",
+    "failedDuringRound": "—",
+    "rewardFacts": "REWARD FACTS mainEligible=1 mainGold=0 cacheRetained=0; unallocatedXP-sixths=48; no expedition commit/travel performed",
+    "seals": [
+      [
+        "R1",
+        "U4 INTERACT object0 at (3,2)"
+      ],
+      [
+        "R2",
+        "U5 INTERACT object1 at (5,5)"
+      ]
+    ],
+    "journalSha256": "02b6c51bb390005b2ac7b89c2175e67e2b068f97855145ccabcd0e9c366d56dc"
+  },
+  {
+    "run": "6102-concentrated-cache-normal",
+    "seed": "6102",
+    "result": "Retreat",
+    "round": "5",
+    "mechanismHP": "0",
+    "cacheOpened": "1",
+    "survivors": "3",
+    "fallen": "0",
+    "XP-sixths": "24",
+    "waves": "3",
+    "queue": "0",
+    "finalHP": "6/4/3",
+    "livingMonsters": 4,
+    "maxDiameterBeforeTaskEnd": 3,
+    "deferredAtFinish": 0,
+    "exitOpenedAfterRound": "—",
+    "failedDuringRound": "3",
+    "rewardFacts": "REWARD FACTS mainEligible=0 mainGold=0 cacheRetained=1; unallocatedXP-sixths=24; no expedition commit/travel performed",
+    "seals": [
+      [
+        "R1",
+        "U4 INTERACT object0 at (3,2)"
+      ],
+      [
+        "R2",
+        "U4 INTERACT object1 at (5,5)"
+      ]
+    ],
+    "journalSha256": "c7ad87a778962835fdf7126973f4be8ba423a61c744ac4ccade7199ff6dfe6ed"
+  },
+  {
+    "run": "6102-split-no-cache-normal",
+    "seed": "6102",
+    "result": "Victory",
+    "round": "5",
+    "mechanismHP": "6",
+    "cacheOpened": "0",
+    "survivors": "3",
+    "fallen": "0",
+    "XP-sixths": "54",
+    "waves": "3",
+    "queue": "0",
+    "finalHP": "6/4/3",
+    "livingMonsters": 2,
+    "maxDiameterBeforeTaskEnd": 5,
+    "deferredAtFinish": 0,
+    "exitOpenedAfterRound": "3",
+    "failedDuringRound": "—",
+    "rewardFacts": "REWARD FACTS mainEligible=1 mainGold=0 cacheRetained=0; unallocatedXP-sixths=54; no expedition commit/travel performed",
+    "seals": [
+      [
+        "R2",
+        "U3 INTERACT object0 at (3,2)"
+      ],
+      [
+        "R2",
+        "U4 INTERACT object1 at (5,5)"
+      ]
+    ],
+    "journalSha256": "7d3494ad60a4990007cee226732b1c42424f2218c11b9e61cb6370d428f32ec6"
+  },
+  {
+    "run": "6102-split-cache-normal",
+    "seed": "6102",
+    "result": "Victory",
+    "round": "5",
+    "mechanismHP": "6",
+    "cacheOpened": "1",
+    "survivors": "3",
+    "fallen": "0",
+    "XP-sixths": "54",
+    "waves": "3",
+    "queue": "0",
+    "finalHP": "6/4/3",
+    "livingMonsters": 2,
+    "maxDiameterBeforeTaskEnd": 7,
+    "deferredAtFinish": 0,
+    "exitOpenedAfterRound": "3",
+    "failedDuringRound": "—",
+    "rewardFacts": "REWARD FACTS mainEligible=1 mainGold=0 cacheRetained=1; unallocatedXP-sixths=54; no expedition commit/travel performed",
+    "seals": [
+      [
+        "R2",
+        "U3 INTERACT object0 at (3,2)"
+      ],
+      [
+        "R2",
+        "U4 INTERACT object1 at (5,5)"
+      ]
+    ],
+    "journalSha256": "cf27b2a1b7b02f9933c30a14eec01967f9a0835e2a8168d19d99390d4a53cefa"
+  },
+  {
+    "run": "6101-concentrated-no-cache-retreat",
+    "seed": "6101",
+    "result": "Retreat",
+    "round": "1",
+    "mechanismHP": "6",
+    "cacheOpened": "0",
+    "survivors": "3",
+    "fallen": "0",
+    "XP-sixths": "0",
+    "waves": "1",
+    "queue": "0",
+    "finalHP": "6/4/3",
+    "livingMonsters": 3,
+    "maxDiameterBeforeTaskEnd": 3,
+    "deferredAtFinish": 0,
+    "exitOpenedAfterRound": "—",
+    "failedDuringRound": "—",
+    "rewardFacts": "REWARD FACTS mainEligible=0 mainGold=0 cacheRetained=0; unallocatedXP-sixths=0; no expedition commit/travel performed",
+    "seals": [],
+    "journalSha256": "6ba0f13d27bd0988cfcdc3637932dc36a1a63d9d69d3b81051765cb55bcbeadc"
+  },
+  {
+    "run": "6101-concentrated-no-cache-destruction",
+    "seed": "6101",
+    "result": "Retreat",
+    "round": "5",
+    "mechanismHP": "0",
+    "cacheOpened": "0",
+    "survivors": "3",
+    "fallen": "0",
+    "XP-sixths": "42",
+    "waves": "3",
+    "queue": "0",
+    "finalHP": "6/4/3",
+    "livingMonsters": 3,
+    "maxDiameterBeforeTaskEnd": 6,
+    "deferredAtFinish": 0,
+    "exitOpenedAfterRound": "—",
+    "failedDuringRound": "3",
+    "rewardFacts": "REWARD FACTS mainEligible=0 mainGold=0 cacheRetained=0; unallocatedXP-sixths=42; no expedition commit/travel performed",
+    "seals": [],
+    "journalSha256": "c02178173bf0bc732dc3988ec1a485ad205267d916441c73f47cd37f8917905c"
+  }
+]

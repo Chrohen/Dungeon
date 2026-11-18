@@ -325,7 +325,8 @@ void FFloorResultSpec::Define()
 			TestEqual("retreat screen", Widget->GetScreen(), EBattleResultScreen::Retreat);
 			const FString Summary = CastChecked<UTextBlock>(Widget->GetWidgetFromName(TEXT("RewardsText")))->GetText().ToString();
 			TestTrue("hero HP shown", Summary.Contains(TEXT("Hero0: 6/6"))); TestTrue("main reward absent", Summary.Contains(TEXT("Основная награда не получена")));
-			Primary->OnClicked.Broadcast(); TestEqual("town request", Battle->GetFloorTransitionRequest(), EFloorTransitionRequest::ReturnToTown);
+			Primary->OnClicked.Broadcast(); TestEqual("no unconsumed town request", Battle->GetFloorTransitionRequest(), EFloorTransitionRequest::None);
+			TestTrue("prototype limitation visible", Summary.Contains(TEXT("Переходы экспедиции и город пока не подключены")));
 			TestFalse("button disabled", Primary->GetIsEnabled()); TestEqual("battle remains finished", Battle->GetCurrentPhase(), EBattlePhase::Finished);
 			Widget->ShowResult(Battle->GetResult()); Primary->OnClicked.Broadcast(); TestEqual("same result", Battle->GetResult(), EBattleResult::Retreat);
 		}

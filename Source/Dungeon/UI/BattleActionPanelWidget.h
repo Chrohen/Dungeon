@@ -9,9 +9,11 @@
 class UBattleSelectionComponent;
 class UBattleSubsystem;
 class UButton;
+class UBorder;
 class UTextBlock;
 class UVerticalBox;
 class AHeroUnit;
+class ADungeonUnit;
 
 // Native controls also work with the existing HUD Blueprint.
 UCLASS()
@@ -29,10 +31,15 @@ private:
 	UFUNCTION() void Evacuate();
 	UFUNCTION() void Accept();
 	UFUNCTION() void Cancel();
+	UFUNCTION() void UnitChanged(ADungeonUnit* Unit);
+	UFUNCTION() void PhaseChanged(EBattlePhase OldPhase, EBattlePhase NewPhase);
 	UPROPERTY(Transient) TObjectPtr<UButton> InteractButton;
 	UPROPERTY(Transient) TObjectPtr<UButton> EvacuateButton;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> ConfirmationBox;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ConfirmationText;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> ResourceText;
+	UPROPERTY(Transient) TObjectPtr<UBorder> ActionBox;
+	UPROPERTY(Transient) TObjectPtr<UBorder> ConfirmationPanel;
 	UPROPERTY(Transient) TWeakObjectPtr<UBattleSelectionComponent> Selection;
 	UPROPERTY(Transient) TWeakObjectPtr<UBattleSubsystem> Battle;
 };
