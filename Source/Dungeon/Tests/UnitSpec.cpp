@@ -11,6 +11,8 @@
 #include "Data/UnitDefinition.h"
 #include "Materials/Material.h"
 #include "Units/HeroUnit.h"
+#include "Expedition/HeroRecord.h"
+#include "Progression/HeroProgressionRules.h"
 #include "Units/MonsterUnit.h"
 #include "Units/UnitHealthBarComponent.h"
 
@@ -303,15 +305,19 @@ void FUnitSpec::Define()
 			TestEqual("hero name", Hero->GetDisplayName().ToString(), FString(TEXT("Arthur")));
 		});
 
-		It("adds experience without raising the level", [this]()
+		It("projects persistent identity health and exact progression", [this]()
 		{
-			Definition->Level = 2;
 			Hero->InitializeUnit(Definition.Get(), FIntPoint(0, 0), 0);
-			Hero->AddExperience(30);
-			Hero->AddExperience(25);
-			TestEqual("Experience", Hero->Experience, 55);
-			TestEqual("Level", Hero->Level, 2);
-			TestEqual("UnspentPoints", Hero->UnspentPoints, 0);
+			TestFalse("actor does not create permanent identity", Hero->HeroId.IsValid());
+			FHeroRecord Record; Record.HeroId = FGuid::NewGuid(); Record.Definition = Definition.Get();
+			Record.Health = 1; Record.MaxHealth = Definition->MaxHealth;
+			FHeroProgressionRules::AddExperience(Record, 55 * 6 + 3);
+			Hero->ApplyRecord(Record);
+			TestEqual("identity", Hero->HeroId, Record.HeroId);
+			TestEqual("exact XP", Hero->ExperienceSixths, int64(333));
+			TestEqual("level", Hero->Level, 7);
+			TestEqual("points", Hero->UnspentPoints, 6);
+			TestEqual("HP without healing", Hero->Health, 1);
 		});
 
 		It("sets the inactive overlay only when both actions are done", [this]()

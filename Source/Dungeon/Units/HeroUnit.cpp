@@ -1,4 +1,8 @@
 #include "Units/HeroUnit.h"
+#include "Expedition/HeroRecord.h"
+#include "Expedition/ExpeditionSubsystem.h"
+#include "Battle/BattleSubsystem.h"
+#include "Engine/World.h"
 #include "Data/UnitDefinition.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Materials/MaterialInterface.h"
@@ -16,7 +20,6 @@ void AHeroUnit::SetHeroName(const FText& InName)
 
 void AHeroUnit::InitializeUnit(UUnitDefinition* Def, FIntPoint Coord, int32 InUnitId)
 {
-	HeroId = FGuid::NewGuid();
 	Super::InitializeUnit(Def, Coord, InUnitId);
 }
 
@@ -29,10 +32,24 @@ FText AHeroUnit::GetDisplayName() const
 	return Definition != nullptr ? Definition->DisplayName : FText::GetEmpty();
 }
 
-void AHeroUnit::AddExperience(int32 Amount)
+void AHeroUnit::ApplyRecord(const FHeroRecord& Record)
 {
-	Experience += FMath::Max(Amount, 0);
-	RefreshVisuals();
+	HeroId = Record.HeroId;
+	HeroName = Record.Name;
+	ExperienceSixths = Record.ExperienceSixths;
+	Experience = int32(Record.ExperienceSixths / 6); // Legacy UI projection only.
+	Level = Record.Level;
+	UnspentPoints = Record.UnspentPoints;
+	OpenAbilitySlots = Record.OpenAbilitySlots;
+	Super::SetHealth(Record.Health);
+}
+
+void AHeroUnit::SetHealth(int32 NewHealth)
+{
+	UBattleSubsystem* Battle = GetWorld() != nullptr ? GetWorld()->GetSubsystem<UBattleSubsystem>() : nullptr;
+	const FHeroRecord* Record = Battle != nullptr && Battle->GetExpedition() != nullptr ? Battle->GetExpedition()->FindHero(HeroId) : nullptr;
+	Super::SetHealth(Record != nullptr && Record->bPermanentlyDead ? 0 : NewHealth);
+	if (Battle != nullptr && Battle->GetExpedition() != nullptr) { Battle->GetExpedition()->UpdateBattleHealth(HeroId, Health); }
 }
 
 void AHeroUnit::RefreshVisuals()

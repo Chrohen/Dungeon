@@ -354,7 +354,7 @@ void FBattleIntentsSpec::Define()
 			TestEqual("the hero is not hurt", Hero->GetHealth(), 5);
 		});
 
-		It("a monster killed by another monster's ability does not realize its intent and gives no experience", [this]()
+		It("a monster killed by another monster credits shared XP and does not realize its intent", [this]()
 		{
 			if (!StartBattle(10)) return;
 			// Первый монстр бьёт по ромбу вокруг героя и задевает второго, стоящего на краю области
@@ -383,7 +383,7 @@ void FBattleIntentsSpec::Define()
 			}
 		});
 
-		It("a hero kill still gives experience in the same battle", [this]()
+		It("a hero kill contributes shared experience without personal XP", [this]()
 		{
 			UAbilityDefinition* Deadly = Strike(99);
 			if (!StartBattle(5, Deadly)) return;
@@ -391,7 +391,8 @@ void FBattleIntentsSpec::Define()
 
 			TestEqual("kill", UseHeroAbility(FIntPoint(2, 2)), EBattleActionResult::Success);
 			TestFalse("dead", Monster->IsAlive());
-			TestEqual("experience", Hero->Experience, 4);
+			TestEqual("no last-hit XP", Hero->Experience, 0);
+			TestEqual("shared XP", Battle->GetFloorExperienceSixths(), int64(24));
 		});
 	});
 }

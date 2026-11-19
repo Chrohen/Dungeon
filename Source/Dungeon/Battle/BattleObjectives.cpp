@@ -1,4 +1,5 @@
 #include "Battle/BattleSubsystem.h"
+#include "Expedition/ExpeditionSubsystem.h"
 #include "Grid/DungeonGridActor.h"
 #include "Objectives/ScenarioRules.h"
 #include "Data/BattlefieldConfig.h"
@@ -96,6 +97,7 @@ void UBattleSubsystem::InteractInternal(ADungeonUnit* Hero, int32 ObjectId)
 		? FScenarioRules::ActivateSeal(Scenario, Objects, ObjectId, TurnNumber)
 		: FScenarioRules::OpenCache(Objects, Cache, ObjectId);
 	if (!bChanged) { return; }
+	if (Expedition != nullptr && Object->Type == EObjectiveObjectType::Cache && Cache.bOpened) { Expedition->CreditCache(Cache.RewardId); }
 	Hero->MarkActed();
 	OnObjectChanged.Broadcast(ObjectId);
 	OnScenarioChanged.Broadcast();

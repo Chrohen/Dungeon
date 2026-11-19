@@ -1,4 +1,6 @@
 #include "Battle/BattleSubsystem.h"
+#include "Expedition/ExpeditionSubsystem.h"
+#include "Engine/GameInstance.h"
 #include "Save/DungeonSaveGame.h"
 #include "Data/AbilityDefinition.h"
 #include "Data/BattlefieldConfig.h"
@@ -49,6 +51,8 @@ namespace
 			Hero->HeroName = State.HeroName;
 			Hero->HeroId = State.HeroId;
 			Hero->Experience = State.Experience;
+			Hero->ExperienceSixths = State.ExperienceSixths;
+			Hero->OpenAbilitySlots = State.OpenAbilitySlots;
 			Hero->UnspentPoints = State.UnspentPoints;
 		}
 		if (AMonsterUnit* Monster = Cast<AMonsterUnit>(&Unit))
@@ -104,12 +108,14 @@ namespace
 bool UBattleSubsystem::CaptureSave(UDungeonSaveGame& Out, FString& Error) const
 {
 	Error.Reset();
-	if (bIsTransitioning || bApplyingAction || bRestoringSave || (CurrentPhase != EBattlePhase::PlayerTurn && CurrentPhase != EBattlePhase::Finished)
+	const bool bPreparation = CurrentPhase == EBattlePhase::Preparation && Floor && Floor->bRequirePreparationConfirmation;
+	if (bIsTransitioning || bApplyingAction || bRestoringSave || (!bPreparation && CurrentPhase != EBattlePhase::PlayerTurn && CurrentPhase != EBattlePhase::Finished)
 		|| !IsValid(Config) || !IsValid(Grid) || GetWorld() == nullptr)
 	{
 		return RejectSave(Error, TEXT("The battle is not at a save point."));
 	}
 	Out.Version = UDungeonSaveGame::CurrentVersion;
+	Out.CheckpointUtcTicks = FDateTime::UtcNow().GetTicks();
 	Out.MapPackage = UGameplayStatics::GetCurrentLevelName(GetWorld(), true);
 	Out.Battlefield = Config.Get();
 	Out.Phase = CurrentPhase;
@@ -124,6 +130,9 @@ bool UBattleSubsystem::CaptureSave(UDungeonSaveGame& Out, FString& Error) const
 	Out.FloorInstanceId = FloorInstanceId;
 	Out.FloorExperienceSixths = FloorExperienceSixths;
 	Out.FloorResult = FloorResult;
+	Out.bTownOnly = false;
+	Out.bHasExpedition = Expedition != nullptr;
+	Out.ExpeditionState = Expedition != nullptr ? Expedition->CaptureState() : FExpeditionSaveState();
 	Out.FloorPhase = FloorPhase;
 	Out.FloorTransitionRequest = FloorTransitionRequest;
 	Out.Objects = Objects;
@@ -157,6 +166,8 @@ bool UBattleSubsystem::CaptureSave(UDungeonSaveGame& Out, FString& Error) const
 			State.HeroName = Hero->HeroName;
 			State.HeroId = Hero->HeroId;
 			State.Experience = Hero->Experience;
+			State.ExperienceSixths = Hero->ExperienceSixths;
+			State.OpenAbilitySlots = Hero->OpenAbilitySlots;
 			State.UnspentPoints = Hero->UnspentPoints;
 		}
 		if (const AMonsterUnit* Monster = Cast<AMonsterUnit>(Unit))
@@ -174,12 +185,21 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 	{
 		return RejectSave(Error, TEXT("The save version or sequence is not supported."));
 	}
+	if (Save.bTownOnly)
+	{
+		if (Save.Version < 7 || !Save.bHasExpedition || Save.ExpeditionState.Expedition.Phase != EExpeditionPhase::Town
+			|| Save.bHasObjectives || !Save.Units.IsEmpty() || Save.Phase != EBattlePhase::None || Save.Result != EBattleResult::None)
+		{ return RejectSave(Error, TEXT("Invalid standalone town save.")); }
+		return UExpeditionSubsystem::ValidateState(Save.ExpeditionState, Error);
+	}
 	if (Save.MapPackage.IsEmpty() || Save.MapPackage.Contains(TEXT("/")) || Save.MapPackage.Contains(TEXT("\\")))
 	{
 		return RejectSave(Error, TEXT("The save has no valid map name."));
 	}
-	if ((Save.Phase != EBattlePhase::PlayerTurn && Save.Phase != EBattlePhase::Finished)
-		|| !IsSaveEnumValid(Save.Result) || (Save.Phase == EBattlePhase::PlayerTurn) != (Save.Result == EBattleResult::None)
+	const bool bPreparation = Save.Phase == EBattlePhase::Preparation;
+	if ((!bPreparation && Save.Phase != EBattlePhase::PlayerTurn && Save.Phase != EBattlePhase::Finished)
+		|| !IsSaveEnumValid(Save.Result) || (Save.Phase != EBattlePhase::Finished) != (Save.Result == EBattleResult::None)
+		|| (bPreparation && (Save.Version < 7 || !Save.bHasObjectives || Save.TurnNumber != 0 || Save.FloorExperienceSixths != 0))
 		|| Save.TurnNumber < 0 || Save.TurnNumber == MAX_int32 || (Save.Phase == EBattlePhase::PlayerTurn && Save.TurnNumber == 0)
 		|| Save.CurrentWave < 0 || Save.TotalWaves < 0 || Save.CurrentWave > Save.TotalWaves
 		|| Save.NextUnitId < 0 || Save.NextUnitId == MAX_int32)
@@ -195,6 +215,8 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 	}
 	UBattlefieldConfig* SavedConfig = Save.Battlefield.LoadSynchronous();
 	UFloorDefinition* SavedFloor = Save.Floor.LoadSynchronous();
+	if (bPreparation && (!SavedFloor || !SavedFloor->bRequirePreparationConfirmation))
+	{ return RejectSave(Error, TEXT("Preparation requires a configured confirmation floor.")); }
 	if (!IsValid(SavedConfig) || SavedConfig->Width <= 0 || SavedConfig->Height <= 0
 		|| static_cast<int64>(SavedConfig->Width) * SavedConfig->Height > 1048576
 		|| !FMath::IsFinite(SavedConfig->TileSize) || SavedConfig->TileSize <= 0.f
@@ -242,6 +264,9 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 			return RejectSave(Error, TEXT("A saved unit class does not match its team."));
 		}
 		Ids.Add(State.UnitId);
+		if (bPreparation && (!State.bAlive || State.Presence != EHeroBattlePresence::OnField || State.Intent.bActive
+			|| State.TurnState.bHasActed || State.TurnState.bHasMoved))
+		{ return RejectSave(Error, TEXT("Preparation cannot contain actions, losses or intents.")); }
 		const EHeroBattlePresence Presence = Save.Version >= 3 ? State.Presence
 			: (State.bAlive ? EHeroBattlePresence::OnField : EHeroBattlePresence::Dead);
 		if (Save.Version >= 3)
@@ -305,7 +330,7 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 	{
 		return RejectSave(Error, TEXT("The evacuation direction does not match the saved heroes or exit."));
 	}
-	if ((Save.Phase == EBattlePhase::PlayerTurn && (OnFieldHeroes == 0 || (!Save.bHasObjectives && LivingMonsters == 0 && Save.CurrentWave >= Save.TotalWaves)))
+	if (((bPreparation || Save.Phase == EBattlePhase::PlayerTurn) && (OnFieldHeroes == 0 || (!Save.bHasObjectives && LivingMonsters == 0 && Save.CurrentWave >= Save.TotalWaves)))
 		|| (Save.Result == EBattleResult::Defeat && LivingHeroes != 0)
 		|| (!Save.bHasObjectives && Save.Result == EBattleResult::Victory && (LivingHeroes == 0 || LivingMonsters != 0 || Save.CurrentWave < Save.TotalWaves))
 		|| (Save.Result == EBattleResult::Retreat && (!Save.bHasObjectives || Save.Evacuation.Direction != EEvacuationDirection::Entrance))
@@ -480,7 +505,7 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 	if (Save.Version >= 4)
 	{
 		if (Save.FloorExperienceSixths < 0 || Save.FloorExperienceSixths % 6 != 0
-			|| (!Save.bHasObjectives && (Save.FloorExperienceSixths != 0 || Save.FloorPhase != EFloorPhase::Battle || Save.FloorTransitionRequest != EFloorTransitionRequest::None))
+			|| (!Save.bHasObjectives && ((Save.Version < 5 && Save.FloorExperienceSixths != 0) || Save.FloorPhase != EFloorPhase::Battle || Save.FloorTransitionRequest != EFloorTransitionRequest::None))
 			|| !IsSaveEnumValid(Save.FloorPhase) || !IsSaveEnumValid(Save.FloorTransitionRequest)
 			|| (Save.bHasObjectives && ((Save.Phase == EBattlePhase::Finished) == (Save.FloorPhase == EFloorPhase::Battle)))
 			|| (Save.FloorTransitionRequest != EFloorTransitionRequest::None && Save.FloorPhase != EFloorPhase::Transition)
@@ -495,6 +520,34 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 			return RejectSave(Error, TEXT("The frozen floor result does not match the final battle facts."));
 		}
 	}
+	if (Save.Version == 5 && Save.bHasExpedition) { return RejectSave(Error, TEXT("Expedition save version 5 lacks town visit and goal transactions. Start a new game; the old save is unchanged.")); }
+	if (Save.Version < 5 && Save.bHasExpedition) { return RejectSave(Error, TEXT("Legacy saves cannot contain persistent expedition data.")); }
+	if (Save.bHasExpedition)
+	{
+		if (Save.Version < 5 || !Save.bHasObjectives || !UExpeditionSubsystem::ValidateState(Save.ExpeditionState, Error))
+		{ return RejectSave(Error, TEXT("The expedition save schema or persistent state is invalid.")); }
+		const FExpeditionState& E = Save.ExpeditionState.Expedition;
+		if (E.ActiveFloorId != Save.FloorInstanceId || (Save.Phase == EBattlePhase::PlayerTurn && E.Phase != EExpeditionPhase::Battle)
+			|| (bPreparation && E.Phase != EExpeditionPhase::Preparing)
+			|| (Save.Phase == EBattlePhase::Finished && E.Phase != EExpeditionPhase::Result && E.Phase != EExpeditionPhase::Town)
+			|| E.ParticipantIds.Num() != HeroIds.Num())
+		{ return RejectSave(Error, TEXT("The battle and expedition floor do not match.")); }
+		for (const FDungeonUnitSaveState& Unit : Save.Units)
+		{
+			if (Unit.Team != EUnitTeam::Hero) { continue; }
+			const FHeroRecord* Hero = Save.ExpeditionState.Heroes.FindByPredicate([&](const FHeroRecord& H) { return H.HeroId == Unit.HeroId; });
+			if (Hero == nullptr || !E.ParticipantIds.Contains(Unit.HeroId) || Hero->Definition != Unit.Definition
+				|| Hero->Level != Unit.Level || Hero->ExperienceSixths != Unit.ExperienceSixths || Hero->UnspentPoints != Unit.UnspentPoints
+				|| Hero->OpenAbilitySlots != Unit.OpenAbilitySlots || Unit.Experience != Unit.ExperienceSixths / 6
+				|| (E.Phase != EExpeditionPhase::Town && (Hero->Health != Unit.Health || Hero->bPermanentlyDead != !Unit.bAlive)))
+			{ return RejectSave(Error, TEXT("The battle hero projection differs from its persistent record.")); }
+		}
+		if (Save.Phase == EBattlePhase::Finished && !FFloorResult::StaticStruct()->CompareScriptStruct(&Save.FloorResult, &E.Results.Last(), 0))
+		{ return RejectSave(Error, TEXT("The frozen result and expedition commit differ.")); }
+		if (Save.Cache.bOpened != E.CacheRewardIds.Contains(Save.Cache.RewardId))
+		{ return RejectSave(Error, TEXT("Cache loot and its transaction marker differ.")); }
+	}
+	else if (Save.FloorResult.IsCommitted()) { return RejectSave(Error, TEXT("A committed result requires its persistent expedition.")); }
 	return true;
 }
 
@@ -510,6 +563,14 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 	{
 		return false;
 	}
+	UExpeditionSubsystem* SavedExpedition = nullptr;
+	if (Save.bHasExpedition)
+	{
+		UGameInstance* Instance = GetWorld()->GetGameInstance();
+		SavedExpedition = Instance != nullptr ? Instance->GetSubsystem<UExpeditionSubsystem>() : Expedition.Get();
+		if (SavedExpedition == nullptr) { return RejectSave(Error, TEXT("The saved expedition requires a game instance subsystem.")); }
+	}
+	if (Save.bTownOnly) { return RejectSave(Error, TEXT("Load standalone town saves through UExpeditionSubsystem::LoadTown.")); }
 	TGuardValue<bool> RestoreGuard(bRestoringSave, true);
 	TStrongObjectPtr<UBattlefieldConfig> SavedConfig(Save.Battlefield.Get());
 	TStrongObjectPtr<UFloorDefinition> SavedFloor(Save.Floor.Get());
@@ -554,6 +615,8 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 	// All records and actors are ready. Replace the current battle now.
 	ResetBattleState(SavedConfig.Get(), InGrid);
 	InGrid->BuildFromConfig(SavedConfig.Get());
+	Expedition = SavedExpedition;
+	if (Expedition != nullptr) { Expedition->RestoreState(Save.ExpeditionState, Error); }
 	TurnNumber = Save.TurnNumber;
 	CurrentWave = Save.CurrentWave;
 	TotalWaves = Save.TotalWaves;
@@ -626,7 +689,7 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 	{
 		OnTurnStarted.Broadcast(TurnNumber);
 	}
-	else
+	else if (CurrentPhase == EBattlePhase::Finished)
 	{
 		OnBattleEnded.Broadcast(Result);
 	}

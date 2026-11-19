@@ -1,9 +1,11 @@
 #include "Battle/BattleSubsystem.h"
+#include "Expedition/ExpeditionSubsystem.h"
 #include "Abilities/AbilityRules.h"
 #include "Battle/BattleAction.h"
 #include "Battle/BattlePhases.h"
 #include "Data/BattleRulesConfig.h"
 #include "Data/BattlefieldConfig.h"
+#include "Data/FloorDefinition.h"
 #include "Data/MonsterDefinition.h"
 #include "Data/UnitDefinition.h"
 #include "Grid/DungeonGridActor.h"
@@ -45,6 +47,7 @@ void UBattleSubsystem::StartBattle(UBattlefieldConfig* InConfig, ADungeonGridAct
 		UE_LOG(LogDungeonBattle, Error, TEXT("StartBattle: Config and Grid must be set."));
 		return;
 	}
+	if (Expedition != nullptr) { UE_LOG(LogDungeonBattle, Warning, TEXT("StartBattle cannot replace an expedition floor.")); return; }
 	ResetBattleState(InConfig, InGrid);
 	OnBattleStarted.Broadcast();
 	TransitionTo(EBattlePhase::Preparation);
@@ -79,6 +82,7 @@ void UBattleSubsystem::ResetBattleState(UBattlefieldConfig* InConfig, ADungeonGr
 	Objects.Reset();
 	Scenario = FScenarioState();
 	Floor = nullptr;
+	Expedition = nullptr;
 	Cache = FCacheState();
 	Evacuation = FEvacuationState();
 	FloorInstanceId.Invalidate();
@@ -212,7 +216,8 @@ void UBattleSubsystem::TransitionTo(EBattlePhase Next)
 		SetPhase((*Current)->GetNextPhase());
 	}
 	bIsTransitioning = false;
-	if (CurrentPhase == EBattlePhase::PlayerTurn || CurrentPhase == EBattlePhase::Finished)
+	if (CurrentPhase == EBattlePhase::PlayerTurn || CurrentPhase == EBattlePhase::Finished
+		|| (CurrentPhase == EBattlePhase::Preparation && Floor && Floor->bRequirePreparationConfirmation))
 	{
 		AutoSaveCheckpoint();
 	}
@@ -231,6 +236,10 @@ void UBattleSubsystem::SetPhase(EBattlePhase Next)
 	}
 
 	CurrentPhase = Next;
+	if (Expedition && Next != EBattlePhase::Preparation && Expedition->State.Expedition.Phase == EExpeditionPhase::Preparing)
+	{
+		Expedition->State.Expedition.Phase = EExpeditionPhase::Battle;
+	}
 
 	if (const TObjectPtr<UBattlePhase>* New = Phases.Find(Next))
 	{
@@ -354,7 +363,7 @@ bool UBattleSubsystem::LoadBattle(ADungeonGridActor* InGrid)
 	return true;
 }
 
-ADungeonUnit* UBattleSubsystem::SpawnUnit(UUnitDefinition* Def, FIntPoint Coord)
+ADungeonUnit* UBattleSubsystem::SpawnUnit(UUnitDefinition* Def, FIntPoint Coord, const FHeroRecord* Record)
 {
 	UWorld* World = GetWorld();
 	if (World == nullptr || Grid == nullptr || Def == nullptr || Def->UnitClass == nullptr)
@@ -371,6 +380,11 @@ ADungeonUnit* UBattleSubsystem::SpawnUnit(UUnitDefinition* Def, FIntPoint Coord)
 	}
 
 	Unit->InitializeUnit(Def, Coord, NextUnitId);
+	if (AHeroUnit* Hero = Cast<AHeroUnit>(Unit))
+	{
+		if (Record != nullptr) { Hero->ApplyRecord(*Record); }
+		else { Hero->HeroId = FGuid::NewGuid(); } // Isolated legacy/debug battle identity.
+	}
 
 	FGridOccupant Occupant;
 	Occupant.Unit = Unit;
@@ -632,19 +646,8 @@ void UBattleSubsystem::KillUnit(ADungeonUnit* Unit, ADungeonUnit* Killer)
 	if (AMonsterUnit* Monster = Cast<AMonsterUnit>(Unit))
 	{
 		ClearIntent(Monster);
-		if (bObjectivesInitialized)
-		{
-			// Death is registered once, regardless of the source of the killing effect.
-			FloorExperienceSixths += int64(FMath::Max(0, Monster->GetExperienceReward())) * 6;
-		}
-
-		// Опыт получает только герой, нанёсший смертельный удар, в том числе столкновением.
-		// Монстр, погибший от способности монстра, опыта не даёт
-		if (AHeroUnit* Hero = !bObjectivesInitialized ? Cast<AHeroUnit>(Killer) : nullptr)
-		{
-			Hero->AddExperience(Monster->GetExperienceReward());
-			OnUnitChanged.Broadcast(Hero);
-		}
+		// Once per monster death, independent of the source. No last-hit award.
+		FloorExperienceSixths += int64(FMath::Max(0, Monster->GetExperienceReward())) * 6;
 	}
 
 	OnUnitDied.Broadcast(Unit, Killer);
@@ -847,4 +850,10 @@ ADungeonUnit* UBattleSubsystem::FindUnitById(int32 UnitId) const
 		}
 	}
 	return nullptr;
+}
+
+bool UBattleSubsystem::ConfirmPreparation()
+{
+	if (CurrentPhase != EBattlePhase::Preparation || bIsTransitioning || bRestoringSave || bApplyingAction) { return false; }
+	AdvancePhase(); return true;
 }

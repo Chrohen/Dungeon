@@ -35,6 +35,21 @@ struct DUNGEON_API FFloorHeroResult
 	int32 Health = 0;
 	UPROPERTY(SaveGame, BlueprintReadOnly)
 	int32 MaxHealth = 0;
+	// Exact share and actual gain (the level-eight cap can discard part of a share).
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	int64 AllocatedExperienceSixths = 0;
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	int64 GainedExperienceSixths = 0;
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	int64 PreviousExperienceSixths = 0;
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	int64 TotalExperienceSixths = 0;
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	int32 Level = 1;
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	int32 UnspentPoints = 0;
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	int32 OpenAbilitySlots = 1;
 };
 
 // Frozen once before Finished is published. The later expedition transaction owns
@@ -60,8 +75,12 @@ public:
 	bool IsMainRewardEligible() const { return Outcome == EBattleResult::Victory && Direction == EEvacuationDirection::Forward && !EvacuatedHeroIds.IsEmpty(); }
 	const FCacheState& GetCache() const { return Cache; }
 	bool IsCacheRetained() const { return Outcome != EBattleResult::Defeat && Cache.bOpened; }
+	bool IsCommitted() const { return bCommitted; }
 private:
 	friend class UBattleSubsystem;
+	friend class UExpeditionSubsystem;
+	UPROPERTY(SaveGame, BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))
+	bool bCommitted = false;
 	UPROPERTY(SaveGame, BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))
 	FGuid FloorInstanceId;
 	UPROPERTY(SaveGame, BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))

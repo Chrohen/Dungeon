@@ -107,7 +107,7 @@ public:
 
 	// Здоровье в пределах [0, GetMaxHealth()]. Смерть не запускает: её обрабатывает подсистема.
 	// Вызывает UBattleSubsystem
-	void SetHealth(int32 NewHealth);
+	virtual void SetHealth(int32 NewHealth);
 
 	// bAlive = false, актёр скрыт, коллизия капсулы выключена, деления скрыты. Актёр остаётся
 	// в Units подсистемы до следующего StartBattle. Вызывает UBattleSubsystem

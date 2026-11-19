@@ -3,6 +3,9 @@
 #include "Core/BattleCameraPawn.h"
 #include "Data/BattlefieldConfig.h"
 #include "Data/FloorDefinition.h"
+#include "Data/ExpeditionDefinition.h"
+#include "Expedition/ExpeditionSubsystem.h"
+#include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Grid/DungeonGridActor.h"
@@ -11,6 +14,8 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Save/DungeonSaveStorage.h"
+#include "Save/DungeonSaveGame.h"
+#include "UI/ExpeditionFlowWidget.h"
 
 ADungeonBattleGameMode::ADungeonBattleGameMode()
 {
@@ -20,6 +25,11 @@ ADungeonBattleGameMode::ADungeonBattleGameMode()
 void ADungeonBattleGameMode::StartPlay()
 {
 	Super::StartPlay();
+	ResolvePrototypeRoute();
+	if (ExpeditionDefinition && !ExpeditionDefinition->Floors.IsEmpty())
+	{
+		if (UFloorDefinition* First = ExpeditionDefinition->Floors[0].LoadSynchronous()) { FloorDefinition = First; }
+	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("DungeonNoSave"))) { bAutoSaveEnabled = false; bResumeSavedBattle = false; }
 	if (FloorDefinition != nullptr) { BattlefieldConfig = FloorDefinition->Battlefield; }
 
@@ -47,16 +57,40 @@ void ADungeonBattleGameMode::StartPlay()
 	}
 	Grid->BuildFromConfig(BattlefieldConfig);
 	GridActor = Grid;
+	if (ExpeditionDefinition || (FloorDefinition && FloorDefinition->Profile != EDungeonDataProfile::LegacyClearance))
+	{
+		Battle->OnPhaseChanged.AddDynamic(this, &ADungeonBattleGameMode::HandleFlowPhase);
+		Battle->OnFloorTransitionRequested.AddDynamic(this, &ADungeonBattleGameMode::HandleFlowTransition);
+		if (APlayerController* PC = World->GetFirstPlayerController())
+		{
+			ExpeditionFlow = CreateWidget<UExpeditionFlowWidget>(PC, UExpeditionFlowWidget::StaticClass());
+			ExpeditionFlow->AddToViewport(1000); ExpeditionFlow->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
 
 	Battle->ConfigureAutoSave(GetSaveSlot(), bAutoSaveEnabled && !GIsAutomationTesting);
+	UExpeditionSubsystem* TownOperations = GetGameInstance()->GetSubsystem<UExpeditionSubsystem>();
+	TownOperations->ConfigureTownSaveSlot(bAutoSaveEnabled && !GIsAutomationTesting ? GetSaveSlot() + TEXT("_Town") : FString());
 	const bool bNewGameRequested = UGameplayStatics::HasOption(OptionsString, TEXT("DungeonNewGame"));
 	const bool bContinueRequested = !bNewGameRequested && UGameplayStatics::HasOption(OptionsString, TEXT("DungeonContinue"));
 	const bool bImplicitResume = !bNewGameRequested && bResumeSavedBattle && FDungeonSaveStorage::Exists(GetSaveSlot());
+	if (ExpeditionFlow && !bNewGameRequested && !GIsAutomationTesting && FDungeonSaveStorage::Exists(GetSaveSlot() + TEXT("_Town")))
+	{
+		FString Error;
+		UDungeonSaveGame* Town = FDungeonSaveStorage::Load(GetSaveSlot() + TEXT("_Town"), Error);
+		UDungeonSaveGame* Combat = FDungeonSaveStorage::Exists(GetSaveSlot()) ? FDungeonSaveStorage::Load(GetSaveSlot(), Error) : nullptr;
+		if (Town && Town->bTownOnly && (!Combat || Town->CheckpointUtcTicks > Combat->CheckpointUtcTicks))
+		{
+			UExpeditionSubsystem* E = GetGameInstance()->GetSubsystem<UExpeditionSubsystem>();
+			if (E->RestoreState(Town->ExpeditionState, Error)) { CenterCamera(); ShowTownFlow(); return; }
+		}
+	}
 	if (!GIsAutomationTesting && (bContinueRequested || bImplicitResume))
 	{
 		if (Battle->LoadBattle(Grid))
 		{
 			CenterCamera();
+			RefreshLoadedExpeditionFlow();
 			return;
 		}
 		// Keep a failed save until the player starts a new battle explicitly.
@@ -84,7 +118,34 @@ void ADungeonBattleGameMode::StartPlay()
 	if (FloorDefinition != nullptr)
 	{
 		FString Error;
-		if (!Battle->StartFloor(FloorDefinition, Grid, Error)) { UE_LOG(LogDungeonBattle, Error, TEXT("StartFloor failed: %s"), *Error); }
+		UExpeditionSubsystem* Expedition = GetGameInstance() != nullptr ? GetGameInstance()->GetSubsystem<UExpeditionSubsystem>() : nullptr;
+		if (Expedition != nullptr)
+		{
+			if (ExpeditionDefinition && !bNewGameRequested && Expedition->GetHeroes().IsEmpty()
+				&& !FDungeonSaveStorage::Exists(GetSaveSlot()) && FDungeonSaveStorage::Exists(GetSaveSlot() + TEXT("_Town")))
+			{
+				if (Expedition->LoadTown(GetSaveSlot() + TEXT("_Town"), Error)) { ShowTownFlow(); return; }
+				UE_LOG(LogDungeonBattle, Error, TEXT("Town load failed: %s"), *Error); return;
+			}
+			if (bNewGameRequested || Expedition->GetHeroes().IsEmpty())
+			{
+				if (!Expedition->StartNewGame(*BattlefieldConfig, Error))
+				{ UE_LOG(LogDungeonBattle, Error, TEXT("StartNewGame: %s"), *Error); return; }
+				if (ExpeditionFlow && bAutoSaveEnabled && !GIsAutomationTesting && !Expedition->SaveTown(GetSaveSlot() + TEXT("_Town"), Error))
+				{ UE_LOG(LogDungeonBattle, Error, TEXT("Save initial town: %s"), *Error); }
+			}
+			if (ExpeditionFlow && Expedition->GetExpedition().Phase == EExpeditionPhase::Town)
+			{ ShowTownFlow(); return; }
+			if (Expedition->GetExpedition().Phase == EExpeditionPhase::Town)
+			{
+				TArray<FGuid> Party;
+				for (const FHeroRecord& Hero : Expedition->GetHeroes()) { if (!Hero.bPermanentlyDead && Party.Num() < 3) { Party.Add(Hero.HeroId); } }
+				const UExpeditionDefinition* Definition = ExpeditionDefinition != nullptr ? ExpeditionDefinition.Get() : GetDefault<UExpeditionDefinition>();
+				if (!Expedition->StartExpedition(Party, *Definition, Error)) { UE_LOG(LogDungeonBattle, Error, TEXT("StartExpedition: %s"), *Error); return; }
+			}
+			if (!Expedition->StartFloor(*Battle, FloorDefinition, Grid, Error)) { UE_LOG(LogDungeonBattle, Error, TEXT("StartFloor: %s"), *Error); }
+		}
+		else if (!Battle->StartFloor(FloorDefinition, Grid, Error)) { UE_LOG(LogDungeonBattle, Error, TEXT("StartFloor: %s"), *Error); }
 	}
 	else { Battle->StartBattle(BattlefieldConfig, Grid); }
 }
@@ -128,6 +189,7 @@ bool ADungeonBattleGameMode::LoadSavedBattle()
 	}
 	Battle->ConfigureAutoSave(GetSaveSlot(), bAutoSaveEnabled && !GIsAutomationTesting);
 	CenterCamera();
+	RefreshLoadedExpeditionFlow();
 	return true;
 }
 
@@ -150,4 +212,47 @@ void ADungeonBattleGameMode::RestartBattle()
 	Battle->ConfigureAutoSave(GetSaveSlot(), bAutoSaveEnabled && !GIsAutomationTesting);
 	GridActor->BuildFromConfig(BattlefieldConfig);
 	Battle->StartBattle(BattlefieldConfig, GridActor);
+}
+
+void ADungeonBattleGameMode::ShowTownFlow()
+{
+	if (!ExpeditionFlow) { return; }
+	ExpeditionFlow->ShowTown();
+}
+void ADungeonBattleGameMode::HandleFlowPhase(EBattlePhase OldPhase, EBattlePhase NewPhase)
+{
+	if (ExpeditionFlow && NewPhase == EBattlePhase::Preparation && GetWorld()->GetSubsystem<UBattleSubsystem>()->GetFloorDefinition() && GetWorld()->GetSubsystem<UBattleSubsystem>()->GetFloorDefinition()->bRequirePreparationConfirmation) { ExpeditionFlow->ShowPreparation(); }
+}
+void ADungeonBattleGameMode::HandleFlowTransition(EFloorTransitionRequest Destination)
+{
+	if (Destination == EFloorTransitionRequest::ReturnToTown) { ShowTownFlow(); }
+}
+
+void ADungeonBattleGameMode::ResolvePrototypeRoute()
+{
+	if (ExpeditionDefinition || !FloorDefinition || FloorDefinition->Profile != EDungeonDataProfile::ScenarioPrototype || PrototypeExpeditionDefinition.IsNull()) { return; }
+	UExpeditionDefinition* Route = PrototypeExpeditionDefinition.LoadSynchronous();
+	if (!Route || Route->Floors.IsEmpty() || !Route->Floors[0].LoadSynchronous())
+	{ UE_LOG(LogDungeonBattle, Error, TEXT("Configured prototype expedition route is missing or empty.")); return; }
+	ExpeditionDefinition = Route;
+	FloorDefinition = Route->Floors[0].Get();
+}
+
+void ADungeonBattleGameMode::RefreshLoadedExpeditionFlow()
+{
+	if (!ExpeditionFlow) { return; }
+	if (ExpeditionFlow) { ExpeditionFlow->SetVisibility(ESlateVisibility::Collapsed); }
+	UBattleSubsystem* B = GetWorld()->GetSubsystem<UBattleSubsystem>();
+	UExpeditionSubsystem* E = B->GetExpedition();
+	if (!E) { return; } // Isolated debug snapshots do not acquire persistent rewards.
+	if (E->GetExpedition().Phase == EExpeditionPhase::Town) { ShowTownFlow(); return; }
+	if (E->GetExpedition().Phase == EExpeditionPhase::Preparing && ExpeditionFlow) { ExpeditionFlow->ShowPreparation(); }
+	if (ExpeditionDefinition && E->GetExpedition().Floors.IsEmpty())
+	{
+		FString Error;
+		if (!E->BindMissingRoute(*ExpeditionDefinition, Error)) { UE_LOG(LogDungeonBattle, Warning, TEXT("Route binding: %s"), *Error); return; }
+		if (bAutoSaveEnabled && !GIsAutomationTesting) { B->SaveBattle(); }
+		// Re-read the same immutable result; this notification never commits or pays it again.
+		if (B->IsBattleOver()) { B->OnBattleEnded.Broadcast(B->GetResult()); }
+	}
 }

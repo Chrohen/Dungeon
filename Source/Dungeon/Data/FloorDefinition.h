@@ -42,6 +42,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	EDungeonDataProfile Profile = EDungeonDataProfile::ScenarioPrototype;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	bool bRequirePreparationConfirmation = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TObjectPtr<UBattlefieldConfig> Battlefield = nullptr;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TObjectPtr<UScenarioDefinition> Scenario = nullptr;

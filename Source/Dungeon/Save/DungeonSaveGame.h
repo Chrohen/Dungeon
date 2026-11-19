@@ -8,6 +8,7 @@
 #include "Battle/BattleTypes.h"
 #include "Battle/BattleState.h"
 #include "Expedition/FloorResult.h"
+#include "Expedition/ExpeditionState.h"
 #include "DungeonSaveGame.generated.h"
 
 class UBattlefieldConfig;
@@ -56,6 +57,10 @@ struct FDungeonUnitSaveState
 
 	UPROPERTY(SaveGame)
 	int32 Experience = 0;
+	UPROPERTY(SaveGame)
+	int64 ExperienceSixths = 0;
+	UPROPERTY(SaveGame)
+	int32 OpenAbilitySlots = 1;
 
 	UPROPERTY(SaveGame)
 	int32 UnspentPoints = 0;
@@ -70,7 +75,7 @@ class DUNGEON_API UDungeonSaveGame : public USaveGame
 	GENERATED_BODY()
 
 public:
-	static constexpr int32 CurrentVersion = 4;
+	static constexpr int32 CurrentVersion = 7;
 	static bool IsSupportedVersion(int32 Value) { return Value >= 1 && Value <= CurrentVersion; }
 
 	UPROPERTY(SaveGame)
@@ -78,6 +83,15 @@ public:
 
 	UPROPERTY(SaveGame)
 	int64 Sequence = 0;
+	// Orders independent town and battle checkpoint slots.
+	UPROPERTY(SaveGame)
+	int64 CheckpointUtcTicks = 0;
+	UPROPERTY(SaveGame)
+	bool bHasExpedition = false;
+	UPROPERTY(SaveGame)
+	bool bTownOnly = false;
+	UPROPERTY(SaveGame)
+	FExpeditionSaveState ExpeditionState;
 
 	// Short map name, without the PIE prefix.
 	UPROPERTY(SaveGame)

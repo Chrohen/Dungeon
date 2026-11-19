@@ -1,4 +1,5 @@
 #include "Battle/BattleSubsystem.h"
+#include "Expedition/ExpeditionSubsystem.h"
 #include "Data/FloorDefinition.h"
 #include "Data/UnitDefinition.h"
 #include "Save/DungeonSaveGame.h"
@@ -25,6 +26,16 @@ void UBattleSubsystem::FreezeFloorResult()
 		if (Entry.Presence == EHeroBattlePresence::Dead) { Frozen.FallenHeroIds.Add(Entry.HeroId); }
 		else { Frozen.SurvivorIds.Add(Entry.HeroId); }
 		if (Entry.Presence == EHeroBattlePresence::Evacuated) { Frozen.EvacuatedHeroIds.Add(Entry.HeroId); }
+	}
+	if (Expedition != nullptr)
+	{
+		FString Error;
+		if (!Expedition->CommitFloorResult(Frozen, Error))
+		{
+			UE_LOG(LogDungeonBattle, Error, TEXT("CommitFloorResult: %s"), *Error);
+			return;
+		}
+		for (AHeroUnit* Hero : GetHeroes()) { Hero->ApplyRecord(*Expedition->FindHero(Hero->HeroId)); }
 	}
 	FloorResult = MoveTemp(Frozen);
 	FloorPhase = EFloorPhase::Result;
@@ -54,10 +65,20 @@ bool UBattleSubsystem::RequestFloorTransition(EFloorTransitionRequest Destinatio
 	{
 		return false;
 	}
+	if (Expedition != nullptr)
+	{
+		if (Destination == EFloorTransitionRequest::Continue)
+		{
+			UFloorDefinition* Next = Expedition->GetNextFloor();
+			if (Next == nullptr) { return false; }
+			return Expedition->ContinueExpedition(*this, Next, Grid, LastSaveError);
+		}
+		if (!Expedition->ReturnToTown(LastSaveError)) { return false; }
+	}
 	FloorPhase = EFloorPhase::Transition;
 	FloorTransitionRequest = Destination;
 	AutoSaveCheckpoint();
-	// The expedition adapter will consume this request in stage 5; no rewards or travel here.
+	// State and transaction markers are saved before notifying presentation.
 	OnFloorTransitionRequested.Broadcast(Destination);
 	return true;
 }
@@ -86,6 +107,22 @@ FFloorResult UBattleSubsystem::MakeSavedFloorResult(const UDungeonSaveGame& Save
 		if (Entry.Presence == EHeroBattlePresence::Dead) { Frozen.FallenHeroIds.Add(Entry.HeroId); }
 		else { Frozen.SurvivorIds.Add(Entry.HeroId); }
 		if (Entry.Presence == EHeroBattlePresence::Evacuated) { Frozen.EvacuatedHeroIds.Add(Entry.HeroId); }
+	}
+	if (Save.FloorResult.IsCommitted())
+	{
+		Frozen.bCommitted = true;
+		for (FFloorHeroResult& Hero : Frozen.Heroes)
+		{
+			const FFloorHeroResult* SavedHero = Save.FloorResult.Heroes.FindByPredicate([&](const FFloorHeroResult& H) { return H.HeroId == Hero.HeroId; });
+			if (SavedHero != nullptr)
+			{
+				Hero.AllocatedExperienceSixths = SavedHero->AllocatedExperienceSixths;
+				Hero.GainedExperienceSixths = SavedHero->GainedExperienceSixths;
+				Hero.PreviousExperienceSixths = SavedHero->PreviousExperienceSixths;
+				Hero.TotalExperienceSixths = SavedHero->TotalExperienceSixths;
+				Hero.Level = SavedHero->Level; Hero.UnspentPoints = SavedHero->UnspentPoints; Hero.OpenAbilitySlots = SavedHero->OpenAbilitySlots;
+			}
+		}
 	}
 	return Frozen;
 }

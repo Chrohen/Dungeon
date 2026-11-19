@@ -1,6 +1,9 @@
 #include "UI/BattleResultWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "Battle/BattleSubsystem.h"
+#include "Expedition/ExpeditionSubsystem.h"
+#include "Data/FloorDefinition.h"
+#include "Data/ScenarioDefinition.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
@@ -103,11 +106,19 @@ FText UBattleResultWidget::MakeFloorSummary(const FFloorResult& Result)
 	{
 		Lines.Add(FText::Format(NSLOCTEXT("BattleResult", "HeroHP", "{0}: {1}/{2} HP — {3}"), Hero.Name, FText::AsNumber(Hero.Health), FText::AsNumber(Hero.MaxHealth),
 			Hero.Presence == EHeroBattlePresence::Dead ? NSLOCTEXT("BattleResult", "Dead", "погиб") : NSLOCTEXT("BattleResult", "Evacuated", "эвакуирован")).ToString());
+		if (Result.IsCommitted() && Hero.Presence != EHeroBattlePresence::Dead)
+		{
+			const int64 XP = Hero.GainedExperienceSixths;
+			const FString Exact = XP % 6 == 0 ? FString::Printf(TEXT("%lld"), XP / 6)
+				: FString::Printf(TEXT("%lld + %lld/6"), XP / 6, XP % 6);
+			Lines.Add(FText::Format(NSLOCTEXT("BattleResult", "HeroProgression", "Получено XP: {0}. Уровень {1}; свободных очков: {2}; слотов: {3}."), FText::FromString(Exact), FText::AsNumber(Hero.Level), FText::AsNumber(Hero.UnspentPoints), FText::AsNumber(Hero.OpenAbilitySlots)).ToString());
+		}
 	}
 	Lines.Add(FText::Format(NSLOCTEXT("BattleResult", "FloorXP", "Опыт этажа: {0}"), FText::AsNumber(Result.GetExperienceSixths() / 6)).ToString());
 	Lines.Add(Result.IsMainRewardEligible()
 		? FText::Format(NSLOCTEXT("BattleResult", "MainGold", "Основная награда: {0} золота"), FText::AsNumber(Result.GetMainRewardGold())).ToString()
 		: NSLOCTEXT("BattleResult", "NoMainReward", "Основная награда не получена").ToString());
+	Lines.Add(FText::Format(NSLOCTEXT("BattleResult", "CacheAmount", "Дополнительная награда (тайник): {0} золота"), FText::AsNumber(Result.IsCacheRetained() ? 30 : 0)).ToString());
 	if (Result.GetCache().bOpened)
 	{
 		Lines.Add(Result.IsCacheRetained() ? NSLOCTEXT("BattleResult", "CacheSaved", "Добыча тайника сохранена").ToString()
@@ -164,6 +175,47 @@ void UBattleResultWidget::ShowScreen(EBattleResultScreen NewScreen)
 		PrimaryButton->SetIsEnabled(bRewards);
 		SecondaryButton->SetIsEnabled(false);
 		PrimaryButton->SetToolTipText(NSLOCTEXT("BattleResult", "UnavailableTravel", "Продолжение экспедиции требует системы экспедиции и применения итогов."));
+		if (FrozenResult.IsCommitted())
+		{
+			const UBattleSubsystem* Battle = DungeonUI::GetBattle(*this);
+			const UExpeditionSubsystem* Expedition = Battle != nullptr ? Battle->GetExpedition() : nullptr;
+			const bool bInTown = Expedition != nullptr && Expedition->GetExpedition().Phase == EExpeditionPhase::Town;
+			FString Summary = MakeFloorSummary(FrozenResult).ToString();
+			if (Expedition != nullptr)
+			{
+				const FExpeditionState& E = Expedition->GetExpedition();
+				Summary += FText::Format(NSLOCTEXT("BattleResult", "ExpeditionResources", "\n\nЦель: {0}\nДобыча экспедиции: {1} золота. Золото города: {2}.\nРеликвия: {3}"),
+					E.Goal, FText::AsNumber(E.LootGold), FText::AsNumber(Expedition->GetTownGold()),
+					E.bGoalCompleted ? NSLOCTEXT("BattleResult", "Delivered", "доставлена; цель выполнена") : E.bHasRelic
+						? FText::Format(NSLOCTEXT("BattleResult", "CarriedConfigured", "получена; доставьте в город (+{0} золота)"), FText::AsNumber(E.DeliveryRewardGold))
+						: NSLOCTEXT("BattleResult", "Absent", "не получена")).ToString();
+				if (FrozenResult.GetOutcome() == EBattleResult::Defeat)
+				{
+					int64 LostGold = int64(E.CacheRewardIds.Num()) * 30;
+					for (const FFloorResult& Prior : E.Results) { if (Prior.IsMainRewardEligible()) { LostGold += Prior.GetMainRewardGold(); } }
+					Summary += FText::Format(NSLOCTEXT("BattleResult", "ExpeditionLoss", "\nПотеряна добыча: {0} золота. Живых в резерве: {1}.\nВ городе при числе живых менее 3 найм бесплатный; максимум 2 найма за посещение."), FText::AsNumber(LostGold), FText::AsNumber(Expedition->GetReserveIds().Num())).ToString();
+				}
+				if (FrozenResult.IsMainRewardEligible())
+				{
+					if (const UFloorDefinition* Next = Expedition->GetNextFloor())
+					{
+						Summary += FText::Format(NSLOCTEXT("BattleResult", "NextPreview", "\nБлижайшая задача — этаж {0}: {1}. Основная награда: {2} золота.\nHP выживших переносится. При полной гибели добыча экспедиции теряется."),
+							FText::AsNumber(E.Depth + 1), Next->Scenario != nullptr ? Next->Scenario->MainObjective : FText::GetEmpty(), FText::AsNumber(Next->MainRewardGold)).ToString();
+						Summary += (Next->CacheConfig.bForcePlacement || Next->CacheConfig.Chance > 0)
+							? TEXT("\nДополнительная награда: тайник — 30 золота, если найден и открыт.") : TEXT("\nДополнительная награда: тайника нет.");
+					}
+					else { Summary += TEXT("\nБлижайшая задача: вернуться в город и доставить добычу."); }
+				}
+				else { Summary += TEXT("\nБлижайшая задача: вернуться в город и собрать новый отряд."); }
+			}
+			RewardsText->SetText(FText::FromString(Summary));
+			if (bTransition) { TitleText->SetText(NSLOCTEXT("BattleResult", "CommittedResult", "Итоги этажа")); }
+			PrimaryButton->SetIsEnabled(!bInTown && TransitionRequest == EFloorTransitionRequest::None
+				&& (!bTransition || (Expedition != nullptr && Expedition->GetNextFloor() != nullptr)));
+			SecondaryButton->SetIsEnabled(!bInTown && TransitionRequest == EFloorTransitionRequest::None);
+			PrimaryButton->SetToolTipText(FText::GetEmpty());
+			if (bInTown) { TitleText->SetText(NSLOCTEXT("BattleResult", "InTown", "Отряд вернулся в город")); }
+		}
 	}
 	else
 	{
@@ -178,8 +230,20 @@ void UBattleResultWidget::OnPrimaryClicked()
 	{
 		UBattleSubsystem* Battle = DungeonUI::GetBattle(*this);
 		if (Battle == nullptr || Battle->GetFloorInstanceId() != FrozenResult.GetFloorInstanceId()) { return; }
-		// A local review screen must not save a travel request without an expedition consumer.
-		if (Screen == EBattleResultScreen::Rewards) { ShowScreen(EBattleResultScreen::Transition); }
+		if (FrozenResult.IsCommitted())
+		{
+			if (Screen == EBattleResultScreen::Rewards)
+			{
+				if (Battle->BeginFloorTransition()) { ShowFloorResult(*Battle->GetFloorResult(), Battle->GetFloorPhase(), Battle->GetFloorTransitionRequest()); }
+			}
+			else
+			{
+				const EFloorTransitionRequest Destination = Screen == EBattleResultScreen::Transition ? EFloorTransitionRequest::Continue : EFloorTransitionRequest::ReturnToTown;
+				if (Battle->RequestFloorTransition(Destination) && Destination == EFloorTransitionRequest::ReturnToTown)
+				{ ShowFloorResult(*Battle->GetFloorResult(), Battle->GetFloorPhase(), Battle->GetFloorTransitionRequest()); }
+			}
+		}
+		else if (Screen == EBattleResultScreen::Rewards) { ShowScreen(EBattleResultScreen::Transition); }
 		return;
 	}
 	switch (Screen)
@@ -201,6 +265,10 @@ void UBattleResultWidget::OnSecondaryClicked()
 {
 	if (FrozenResult.IsFinalized())
 	{
+		UBattleSubsystem* Battle = DungeonUI::GetBattle(*this);
+		if (FrozenResult.IsCommitted() && Battle != nullptr && Battle->GetFloorInstanceId() == FrozenResult.GetFloorInstanceId()
+			&& Battle->RequestFloorTransition(EFloorTransitionRequest::ReturnToTown))
+		{ ShowFloorResult(*Battle->GetFloorResult(), Battle->GetFloorPhase(), Battle->GetFloorTransitionRequest()); }
 		return;
 	}
 	if (Screen == EBattleResultScreen::Transition)

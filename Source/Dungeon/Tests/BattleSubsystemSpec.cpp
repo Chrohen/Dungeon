@@ -400,7 +400,7 @@ void FBattleSubsystemSpec::Define()
 			TestFalse("a push does not mark the target as moved", Monster->TurnState.bHasMoved);
 		});
 
-		It("kills a unit: removes it from the field and gives the killing hero the experience", [this]()
+		It("kills a unit removes it from the field and adds shared floor experience", [this]()
 		{
 			if (!StartBattle()) return;
 			UAbilityDefinition* Ability = TestWorld.MakeAbility({ AbilityTest::MakeDamage(5) });
@@ -410,7 +410,8 @@ void FBattleSubsystemSpec::Define()
 
 			UseAbility(Hero, 0, FIntPoint(5, 6));
 
-			TestEqual("Experience", Hero->Experience, 4);
+			TestEqual("no last-hit XP", Hero->Experience, 0);
+			TestEqual("floor XP", Battle->GetFloorExperienceSixths(), int64(24));
 			TestFalse("the monster is dead", Monster->IsAlive());
 			TestTrue("hidden", Monster->IsHidden());
 			TestTrue("the actor stays in Units", Battle->GetUnits().Contains(Monster));
@@ -425,7 +426,7 @@ void FBattleSubsystemSpec::Define()
 			TestTrue("OnUnitChanged for the dead monster", HasUnit(Recorder->ChangedUnits, Monster));
 		});
 
-		It("gives the experience for a lethal collision damage", [this]()
+		It("credits the shared floor pool for lethal collision damage", [this]()
 		{
 			TestWorld.BuildWalls({ FIntPoint(5, 7) });
 			if (!StartBattle()) return;
@@ -436,10 +437,11 @@ void FBattleSubsystemSpec::Define()
 			UseAbility(Hero, 0, FIntPoint(5, 6));
 
 			TestFalse("the monster died in the collision", Monster->IsAlive());
-			TestEqual("Experience", Hero->Experience, 2);
+			TestEqual("no last-hit XP", Hero->Experience, 0);
+			TestEqual("floor XP", Battle->GetFloorExperienceSixths(), int64(12));
 		});
 
-		It("gives no experience for a monster killed by another monster", [this]()
+		It("credits shared XP for a monster killed by another monster", [this]()
 		{
 			if (!StartBattle()) return;
 			UAbilityDefinition* Ability = TestWorld.MakeAbility({ AbilityTest::MakeDamage(5) });
@@ -451,6 +453,7 @@ void FBattleSubsystemSpec::Define()
 
 			TestFalse("the victim is dead", Victim->IsAlive());
 			TestFalse("a monster does not get the hero flag", Killer->TurnState.bHasActed);
+			TestEqual("floor XP", Battle->GetFloorExperienceSixths(), int64(18));
 			for (const AHeroUnit* Hero : Battle->GetHeroes())
 			{
 				TestEqual("Experience", Hero->Experience, 0);

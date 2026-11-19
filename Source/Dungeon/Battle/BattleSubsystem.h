@@ -21,6 +21,8 @@ class UBattlefieldConfig;
 class UUnitDefinition;
 class UDungeonSaveGame;
 class UFloorDefinition;
+class UExpeditionSubsystem;
+struct FHeroRecord;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogDungeonBattle, Log, All);
 
@@ -52,7 +54,8 @@ public:
 	// Сбрасывает состояние, создаёт фазы, вызывает OnBattleStarted и запускает Preparation.
 	// При повторном вызове уничтожает юнитов прошлого боя и освобождает их клетки
 	void StartBattle(UBattlefieldConfig* InConfig, ADungeonGridActor* InGrid);
-	bool StartFloor(UFloorDefinition* InFloor, ADungeonGridActor* InGrid, FString& Error);
+	bool StartFloor(UFloorDefinition* InFloor, ADungeonGridActor* InGrid, FString& Error, UExpeditionSubsystem* InExpedition = nullptr);
+	UExpeditionSubsystem* GetExpedition() const { return Expedition; }
 
 	// One-time setup for this battle; copies state and places intact objects atomically.
 	bool InitializeObjectives(const TArray<FObjectiveObjectState>& InObjects, const FScenarioState& InScenario);
@@ -96,6 +99,7 @@ public:
 
 	// Работает только в PlayerTurn: вызывает AdvancePhase(). В других фазах ничего не делает
 	void EndPlayerTurn();
+	bool ConfirmPreparation();
 
 	// Запрос перехода к GetNextPhase() текущей фазы. Если бой завершён, ничего не делает. Если цикл переходов
 	// уже идёт (вызов из Enter), только ставит bTransitionPending. Если у текущей фазы нет объекта
@@ -111,7 +115,7 @@ public:
 
 	// Спавнит актёр, присваивает ему следующий UnitId, ставит его в модель сетки и добавляет в Units.
 	// Если клетка занята, непроходима или вне поля, уничтожает актёр и возвращает nullptr
-	ADungeonUnit* SpawnUnit(UUnitDefinition* Def, FIntPoint Coord);
+	ADungeonUnit* SpawnUnit(UUnitDefinition* Def, FIntPoint Coord, const FHeroRecord* Record = nullptr);
 
 	// FGridModel::MoveUnit и ADungeonUnit::SetGridPosition. OnUnitMoved не вызывает:
 	// его вызывает действие, из которого вызван метод
@@ -280,7 +284,7 @@ private:
 	// Применяет события результата к бою по порядку (Damage, Heal, Push, SourceMove, Death)
 	void ApplyOutcome(const FAbilityOutcome& Outcome);
 
-	// Смерть юнита: снятие с поля, MarkDead, отмена намерения, опыт убийце-герою, делегаты.
+	// Death frees occupancy, cancels intent and credits the floor XP pool once.
 	// Killer - источник способности или nullptr
 	void KillUnit(ADungeonUnit* Unit, ADungeonUnit* Killer);
 
@@ -294,6 +298,9 @@ private:
 
 	// TickCooldowns(TurnNumber) у всех живых юнитов. OnUnitChanged - для тех, у кого перезарядка изменилась
 	void TickCooldowns();
+
+	UPROPERTY()
+	TObjectPtr<UExpeditionSubsystem> Expedition;
 
 	UPROPERTY()
 	TObjectPtr<ADungeonGridActor> Grid;

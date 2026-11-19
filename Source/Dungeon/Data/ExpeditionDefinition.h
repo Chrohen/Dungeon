@@ -4,6 +4,8 @@
 #include "Engine/DataAsset.h"
 #include "ExpeditionDefinition.generated.h"
 
+class UFloorDefinition;
+
 UCLASS(BlueprintType)
 class DUNGEON_API UExpeditionDefinition : public UPrimaryDataAsset
 {
@@ -11,6 +13,11 @@ class DUNGEON_API UExpeditionDefinition : public UPrimaryDataAsset
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FText Goal;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta = (ClampMin = "0"))
+	int32 DeliveryRewardGold = 100;
+	// Optional ordered route. Entry zero is depth one.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TArray<TSoftObjectPtr<UFloorDefinition>> Floors;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta = (ClampMin = "1"))
 	int32 TargetDepth = 3;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)

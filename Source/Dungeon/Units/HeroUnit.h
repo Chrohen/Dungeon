@@ -5,6 +5,7 @@
 #include "HeroUnit.generated.h"
 
 class UMaterialInterface;
+struct FHeroRecord;
 
 // Герой игрока
 UCLASS(Blueprintable)
@@ -22,11 +23,15 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hero")
 	FText HeroName;
 
-	// Текущий опыт
+	// Whole-XP compatibility projection; use ExperienceSixths for exact values.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hero")
 	int32 Experience = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hero")
+	int64 ExperienceSixths = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hero")
+	int32 OpenAbilitySlots = 1;
 
-	// Нераспределённые очки прокачки. В спринте 2 всегда 0
+	// Projection of the persistent unspent progression points.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hero")
 	int32 UnspentPoints = 0;
 
@@ -41,9 +46,9 @@ public:
 	// HeroName, а если оно пустое - название класса из Definition (//CURRENT-STAGE). Вызывает любой
 	FText GetDisplayName() const;
 
-	// Прибавляет опыт. Уровень не повышается: пороги уровней в GDD не заданы (TD §12).
-	// Вызывает UBattleSubsystem
-	void AddExperience(int32 Amount);
+	// Refreshes the actor projection; progression changes only in expedition transactions.
+	void ApplyRecord(const FHeroRecord& Record);
+	virtual void SetHealth(int32 NewHealth) override;
 
 	// Базовые деления здоровья и обесцвечивание: герой с bHasMoved и bHasActed получает
 	// overlay InactiveMaterial, иначе overlay снимается

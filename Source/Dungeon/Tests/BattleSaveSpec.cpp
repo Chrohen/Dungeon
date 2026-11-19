@@ -290,7 +290,8 @@ void FBattleSaveSpec::Define()
 		if (!Capture(*After)) return;
 		Compare(*Finished, *After);
 		TestEqual(TEXT("finished phase stays"), Battle->GetCurrentPhase(), EBattlePhase::Finished);
-		TestEqual(TEXT("reward is granted once"), Battle->GetHeroes()[0]->Experience, 9);
+		TestEqual(TEXT("no personal last-hit XP"), Battle->GetHeroes()[0]->Experience, 0);
+		TestEqual(TEXT("floor pool survives load once"), Battle->GetFloorExperienceSixths(), int64(54));
 	});
 
 	It("restores a defeat with a dead hero and no occupied hero cell", [this]()

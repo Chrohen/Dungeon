@@ -307,7 +307,7 @@ void FBattleUseAbilitySpec::Define()
 			TestEqual("the dash target took damage", Target->GetHealth(), 8);
 		});
 
-		It("gives the hero the experience for a lethal hit", [this]()
+		It("adds a lethal hit to the floor pool without personal XP", [this]()
 		{
 			if (!StartBattle()) return;
 			UAbilityDefinition* Ability = TestWorld.MakeAbility({ AbilityTest::MakeDamage(5) });
@@ -317,10 +317,11 @@ void FBattleUseAbilitySpec::Define()
 			TestEqual("result", Battle->TryExecute(MakeAction(Hero, 0, FIntPoint(5, 6))), EBattleActionResult::Success);
 
 			TestFalse("the monster is dead", Monster->IsAlive());
-			TestEqual("Experience", Hero->Experience, 3);
+			TestEqual("no personal XP", Hero->Experience, 0);
+			TestEqual("floor XP sixths", Battle->GetFloorExperienceSixths(), int64(18));
 		});
 
-		It("gives the hero the experience for a lethal collision", [this]()
+		It("adds a lethal collision to the floor pool without personal XP", [this]()
 		{
 			TestWorld.BuildWalls({ FIntPoint(5, 7) });
 			if (!StartBattle()) return;
@@ -331,7 +332,8 @@ void FBattleUseAbilitySpec::Define()
 			TestEqual("result", Battle->TryExecute(MakeAction(Hero, 0, FIntPoint(5, 6))), EBattleActionResult::Success);
 
 			TestFalse("the monster died in the collision", Monster->IsAlive());
-			TestEqual("Experience", Hero->Experience, 2);
+			TestEqual("no personal XP", Hero->Experience, 0);
+			TestEqual("floor XP sixths", Battle->GetFloorExperienceSixths(), int64(12));
 		});
 
 		It("gives no experience when the hit does not kill", [this]()

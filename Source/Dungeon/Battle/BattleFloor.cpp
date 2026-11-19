@@ -1,4 +1,7 @@
 #include "Battle/BattleSubsystem.h"
+#include "Expedition/ExpeditionSubsystem.h"
+#include "Units/HeroUnit.h"
+#include "Data/UnitDefinition.h"
 #include "Abilities/AbilityRules.h"
 #include "Data/BattlefieldConfig.h"
 #include "Data/FloorDefinition.h"
@@ -8,7 +11,7 @@
 #include "Objectives/ScenarioRules.h"
 #include "Units/DungeonUnit.h"
 
-bool UBattleSubsystem::StartFloor(UFloorDefinition* InFloor, ADungeonGridActor* InGrid, FString& Error)
+bool UBattleSubsystem::StartFloor(UFloorDefinition* InFloor, ADungeonGridActor* InGrid, FString& Error, UExpeditionSubsystem* InExpedition)
 {
 	Error.Reset();
 	if (bApplyingAction || bIsTransitioning || bRestoringSave || bCheckingBattleEnd || bNotifyingBattleEnd || InFloor == nullptr || InGrid == nullptr || InGrid->GetWorld() != GetWorld())
@@ -16,11 +19,32 @@ bool UBattleSubsystem::StartFloor(UFloorDefinition* InFloor, ADungeonGridActor* 
 		Error = TEXT("The floor cannot start in this world or while the battle is changing.");
 		return false;
 	}
+	if (Expedition != nullptr && InExpedition == nullptr) { Error = TEXT("Use the expedition to start its floors."); return false; }
 	FGridModel Model;
 	FBattleState Initial;
 	TArray<FString> Errors;
 	if (!InFloor->BuildInitialState(Model, Initial, Errors)) { Error = FString::Join(Errors, TEXT("\n")); return false; }
+	if (InExpedition != nullptr)
+	{
+		const FExpeditionState& E = InExpedition->GetExpedition();
+		if (E.Phase != EExpeditionPhase::Preparing || E.ParticipantIds.IsEmpty() || E.ParticipantIds.Num() > 3
+			|| InFloor->Battlefield->HeroPlacements.Num() < E.ParticipantIds.Num())
+		{ Error = TEXT("The expedition party cannot be placed on this floor."); return false; }
+		for (int32 Index = 0; Index < E.ParticipantIds.Num(); ++Index)
+		{
+			const FHeroRecord* Hero = InExpedition->FindHero(E.ParticipantIds[Index]);
+			if (Hero == nullptr || Hero->bPermanentlyDead || Hero->Health <= 0 || Hero->Definition.LoadSynchronous() == nullptr
+				|| !Model.IsPassable(InFloor->Battlefield->HeroPlacements[Index].Position))
+			{ Error = TEXT("The expedition contains an unavailable hero or placement."); return false; }
+		}
+	}
 	ResetBattleState(InFloor->Battlefield, InGrid);
+	Expedition = InExpedition;
+	if (Expedition != nullptr)
+	{
+		Expedition->State.Expedition.ActiveFloorId = Initial.FloorInstanceId;
+		Expedition->State.Expedition.Phase = EExpeditionPhase::Preparing;
+	}
 	InGrid->BuildFromConfig(InFloor->Battlefield);
 	InGrid->GetMutableModel() = MoveTemp(Model);
 	Floor = InFloor;

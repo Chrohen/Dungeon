@@ -2,11 +2,13 @@
 #include "Abilities/AbilityRules.h"
 #include "AI/MonsterAI.h"
 #include "Battle/BattleSubsystem.h"
+#include "Expedition/ExpeditionSubsystem.h"
 #include "Battle/MoveAction.h"
 #include "Battle/ResolveIntentAction.h"
 #include "Data/BattleRulesConfig.h"
 #include "Data/BattlefieldConfig.h"
 #include "Data/UnitDefinition.h"
+#include "Data/FloorDefinition.h"
 #include "Engine/World.h"
 #include "Units/HeroUnit.h"
 #include "Units/MonsterUnit.h"
@@ -100,7 +102,16 @@ void UPreparationPhase::Enter(UBattleSubsystem& Battle)
 	}
 
 	const UBattlefieldConfig* Config = Battle.GetConfig();
-	if (Config != nullptr)
+	if (Config != nullptr && Battle.Expedition != nullptr)
+	{
+		const TArray<FGuid> Party = Battle.Expedition->GetExpedition().ParticipantIds;
+		for (int32 Index = 0; Index < Party.Num(); ++Index)
+		{
+			const FHeroRecord* Record = Battle.Expedition->FindHero(Party[Index]);
+			Battle.SpawnUnit(Record->Definition.Get(), Config->HeroPlacements[Index].Position, Record);
+		}
+	}
+	else if (Config != nullptr)
 	{
 		for (const FHeroPlacement& Placement : Config->HeroPlacements)
 		{
@@ -121,7 +132,7 @@ void UPreparationPhase::Enter(UBattleSubsystem& Battle)
 			}
 		}
 	}
-	Battle.AdvancePhase();
+	if (Battle.Floor == nullptr || !Battle.Floor->bRequirePreparationConfirmation) { Battle.AdvancePhase(); }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
