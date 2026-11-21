@@ -499,18 +499,19 @@ FBattleSimState UBattleSubsystem::MakeSimState() const
 	return State;
 }
 
-bool UBattleSubsystem::GetSelectableTiles(const ADungeonUnit* Unit, int32 AbilityIndex, TArray<FIntPoint>& Out) const
+bool UBattleSubsystem::GetSelectableTiles(const ADungeonUnit* Unit, int32 AbilityIndex, TArray<FIntPoint>& Out, const FAbilityUseOptions& Options) const
 {
 	Out.Reset();
 	if (Unit == nullptr || !Unit->IsAlive() || !Unit->GetAbilities().IsValidIndex(AbilityIndex))
 	{
 		return false;
 	}
-	FAbilityRules::GetSelectableTiles(MakeSimState(), Unit->UnitId, Unit->GetAbilities()[AbilityIndex].Ability, Out);
+	if (!Unit->GetAbilities()[AbilityIndex].Ability.Definition) { return false; }
+	FAbilityRules::GetSelectableTiles(MakeSimState(), Unit->UnitId, Unit->GetAbilities()[AbilityIndex].Ability, Out, Options);
 	return true;
 }
 
-bool UBattleSubsystem::PreviewAbility(const ADungeonUnit* Unit, int32 AbilityIndex, FIntPoint SelectedTile, FAbilityOutcome& Out) const
+bool UBattleSubsystem::PreviewAbility(const ADungeonUnit* Unit, int32 AbilityIndex, FIntPoint SelectedTile, FAbilityOutcome& Out, const FAbilityUseOptions& Options) const
 {
 	Out = FAbilityOutcome();
 	if (Unit == nullptr || !Unit->IsAlive() || !Unit->GetAbilities().IsValidIndex(AbilityIndex))
@@ -521,7 +522,7 @@ bool UBattleSubsystem::PreviewAbility(const ADungeonUnit* Unit, int32 AbilityInd
 	const FBattleSimState Sim = MakeSimState();
 	const FResolvedAbility& Ability = Unit->GetAbilities()[AbilityIndex].Ability;
 	FAbilityCast Cast;
-	if (!FAbilityRules::MakeCast(Sim, Unit->UnitId, Ability, SelectedTile, Cast))
+	if (!Ability.Definition || !FAbilityRules::MakeCast(Sim, Unit->UnitId, Ability, SelectedTile, Cast, Options))
 	{
 		return false;
 	}

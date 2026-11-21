@@ -2,6 +2,7 @@
 #include "Data/AbilityDefinition.h"
 #include "Misc/DataValidation.h"
 #include "Units/DungeonUnit.h"
+#include "Progression/HeroProgressionConfig.h"
 
 bool UUnitDefinition::ValidateConfiguration(TArray<FString>& Errors) const
 {
@@ -54,6 +55,7 @@ bool UUnitDefinition::ValidateConfiguration(TArray<FString>& Errors) const
 		}
 	}
 
+	if (Progression) { Progression->ValidateConfiguration(Errors); }
 	return Errors.Num() == InitialErrors;
 }
 

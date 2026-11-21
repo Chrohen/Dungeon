@@ -4,6 +4,7 @@
 #include "Battle/BattleSubsystem.h"
 #include "Engine/World.h"
 #include "Data/UnitDefinition.h"
+#include "Progression/HeroProgressionRules.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Materials/MaterialInterface.h"
 
@@ -20,6 +21,7 @@ void AHeroUnit::SetHeroName(const FText& InName)
 
 void AHeroUnit::InitializeUnit(UUnitDefinition* Def, FIntPoint Coord, int32 InUnitId)
 {
+	bHasProgressionBuild = false;
 	Super::InitializeUnit(Def, Coord, InUnitId);
 }
 
@@ -32,8 +34,10 @@ FText AHeroUnit::GetDisplayName() const
 	return Definition != nullptr ? Definition->DisplayName : FText::GetEmpty();
 }
 
-void AHeroUnit::ApplyRecord(const FHeroRecord& Record)
+void AHeroUnit::ApplyRecord(const FHeroRecord& Record, bool bRebuildAbilities)
 {
+	const UBattleSubsystem* Battle = GetWorld() ? GetWorld()->GetSubsystem<UBattleSubsystem>() : nullptr;
+	if (bHasProgressionBuild && Battle && !Battle->IsBattleOver()) { return; }
 	HeroId = Record.HeroId;
 	HeroName = Record.Name;
 	ExperienceSixths = Record.ExperienceSixths;
@@ -41,6 +45,13 @@ void AHeroUnit::ApplyRecord(const FHeroRecord& Record)
 	Level = Record.Level;
 	UnspentPoints = Record.UnspentPoints;
 	OpenAbilitySlots = Record.OpenAbilitySlots;
+	ProgressionMaxHealth = Record.MaxHealth;
+	ProgressionMovementBonus = Record.MovementBonus;
+	if (bRebuildAbilities && Definition && Definition->Progression)
+	{
+		Abilities = FHeroProgressionRules::BuildLoadout(Record);
+		bHasProgressionBuild = true;
+	}
 	Super::SetHealth(Record.Health);
 }
 

@@ -75,7 +75,7 @@ class DUNGEON_API UDungeonSaveGame : public USaveGame
 	GENERATED_BODY()
 
 public:
-	static constexpr int32 CurrentVersion = 7;
+	static constexpr int32 CurrentVersion = 8;
 	static bool IsSupportedVersion(int32 Value) { return Value >= 1 && Value <= CurrentVersion; }
 
 	UPROPERTY(SaveGame)

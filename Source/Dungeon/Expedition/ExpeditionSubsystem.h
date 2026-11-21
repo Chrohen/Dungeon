@@ -10,6 +10,7 @@ class UBattleSubsystem;
 class UExpeditionDefinition;
 class UFloorDefinition;
 class ADungeonGridActor;
+struct FHeroRespecPreview;
 
 UCLASS()
 class DUNGEON_API UExpeditionSubsystem : public UGameInstanceSubsystem
@@ -22,6 +23,10 @@ public:
 	bool CommitFloorResult(FFloorResult& Result, FString& Error);
 	bool ContinueExpedition(UBattleSubsystem& Battle, UFloorDefinition* NextFloor, ADungeonGridActor* Grid, FString& Error);
 	bool ReturnToTown(FString& Error);
+	bool PurchaseUpgrade(const FGuid& HeroId, FName AcquisitionId, FString& Error);
+	bool SetLoadout(const FGuid& HeroId, const TArray<FName>& Slots, FString& Error);
+	bool PreviewRespec(const FGuid& HeroId, FHeroRespecPreview& Out, FString& Error) const;
+	bool RespecHero(const FGuid& HeroId, FString& Error);
 	bool SelectTownParty(const TArray<FGuid>& Ids, FString& Error);
 	TArray<FGuid> GetReserveIds() const;
 	int32 GetHirePrice() const;
@@ -48,8 +53,11 @@ private:
 	void UpdateBattleHealth(const FGuid& Id, int32 Health);
 	void CreditCache(const FGuid& RewardId);
 	bool CommitTownState(FExpeditionSaveState&& Next, FString& Error);
+	bool CanChangeProgression(const FGuid& HeroId, FString& Error) const;
 	static bool WriteTownState(const FExpeditionSaveState& Saved, const FString& Slot, FString& Error);
 	FString TownSaveSlot;
+	UPROPERTY(Transient)
+	TWeakObjectPtr<UBattleSubsystem> ActiveBattle;
 	UPROPERTY()
 	FExpeditionSaveState State;
 };

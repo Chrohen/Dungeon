@@ -48,6 +48,7 @@ void ADungeonUnit::InitializeUnit(UUnitDefinition* Def, FIntPoint Coord, int32 I
 	Definition = Def;
 	GridPosition = Coord;
 	UnitId = InUnitId;
+	ProgressionMaxHealth = 0; ProgressionMovementBonus = 0;
 
 	Health = GetMaxHealth();
 	bAlive = true;
@@ -72,12 +73,12 @@ void ADungeonUnit::InitializeUnit(UUnitDefinition* Def, FIntPoint Coord, int32 I
 
 int32 ADungeonUnit::GetMovePoints() const
 {
-	return Definition != nullptr ? Definition->MovePoints : 0;
+	return (Definition != nullptr ? Definition->MovePoints : 0) + ProgressionMovementBonus;
 }
 
 int32 ADungeonUnit::GetMaxHealth() const
 {
-	return Definition != nullptr ? Definition->MaxHealth : 1;
+	return ProgressionMaxHealth > 0 ? ProgressionMaxHealth : (Definition != nullptr ? Definition->MaxHealth : 1);
 }
 
 bool ADungeonUnit::CanMove() const

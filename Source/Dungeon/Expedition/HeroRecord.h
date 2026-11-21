@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Abilities/AbilityTypes.h"
 #include "HeroRecord.generated.h"
 
 class UUnitDefinition;
@@ -28,6 +29,17 @@ struct DUNGEON_API FHeroRecord
 	int32 UnspentPoints = 0;
 	UPROPERTY(SaveGame, BlueprintReadOnly)
 	int32 OpenAbilitySlots = 1;
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	TArray<FName> AcquisitionIds;
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	FName SpecializationId;
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	TArray<FLearnedAbilityRecord> LearnedAbilities;
+	// NAME_None is an empty slot; slot positions survive respec.
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	TArray<FName> AbilitySlots;
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	int32 MovementBonus = 0;
 	UPROPERTY(SaveGame, BlueprintReadOnly)
 	bool bPermanentlyDead = false;
 };

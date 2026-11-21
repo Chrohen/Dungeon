@@ -6,6 +6,9 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
+#include "Components/ScrollBox.h"
+#include "Components/SizeBox.h"
+#include "Abilities/AbilityRules.h"
 #include "Input/BattleSelectionComponent.h"
 #include "Battle/BattleSubsystem.h"
 #include "UI/UIUtils.h"
@@ -45,6 +48,21 @@ void UBattleActionPanelWidget::NativeOnInitialized()
 	EvacuateButton = Button(Box, NSLOCTEXT("BattleActions", "Evacuate", "Эвакуироваться"), TEXT("EvacuateButton"));
 	InteractButton->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::Interact);
 	EvacuateButton->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::Evacuate);
+	AbilityModeButton = Button(Box, FText::GetEmpty(), TEXT("AbilityModeButton"));
+	AbilityModeText = Cast<UTextBlock>(AbilityModeButton->GetContent());
+	AbilityModeButton->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::ToggleAbilityMode);
+	PushDistanceButton = Button(Box, FText::GetEmpty(), TEXT("PushDistanceButton"));
+	PushDistanceText = Cast<UTextBlock>(PushDistanceButton->GetContent());
+	PushDistanceButton->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::TogglePushDistance);
+	DashStopButton = Button(Box, FText::GetEmpty(), TEXT("DashStopButton"));
+	DashStopButton->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::ToggleDashStop);
+	USizeBox* ChoiceSize = WidgetTree->ConstructWidget<USizeBox>(); ChoiceSize->SetMaxDesiredHeight(220.f); Box->AddChild(ChoiceSize);
+	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(); ChoiceSize->SetContent(Scroll);
+	TileChoices = WidgetTree->ConstructWidget<UVerticalBox>(); Scroll->AddChild(TileChoices);
+	ClearFollowUpButton = Button(Box, FText::FromString(TEXT("Без отхода после убийства")), TEXT("ClearFollowUpButton"));
+	ClearFollowUpButton->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::ClearFollowUp);
+	ConfirmAbilityButton = Button(Box, FText::FromString(TEXT("Применить к выбранной цели")), TEXT("ConfirmAbilityButton"));
+	ConfirmAbilityButton->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::ConfirmAbility);
 	ConfirmationBox = WidgetTree->ConstructWidget<UVerticalBox>();
 	ConfirmationPanel = WidgetTree->ConstructWidget<UBorder>();
 	ConfirmationPanel->SetBrushColor(FLinearColor(.06f, .06f, .06f, .98f));
@@ -96,6 +114,28 @@ void UBattleActionPanelWidget::Cancel() { if (Selection.IsValid()) { Selection->
 void UBattleActionPanelWidget::UnitChanged(ADungeonUnit* Unit) { Refresh(); }
 void UBattleActionPanelWidget::PhaseChanged(EBattlePhase OldPhase, EBattlePhase NewPhase) { Refresh(); }
 
+void UBattleActionPanelWidget::ToggleAbilityMode()
+{
+	if (!Selection.IsValid() || Selection->GetState() != ESelectionState::Aiming) { return; }
+	const AHeroUnit* Hero = Selection->GetSelectedHero();
+	const int32 Index = Selection->GetSelectedAbility();
+	if (!Hero || !Hero->GetAbilities().IsValidIndex(Index)) { return; }
+	const FAbilityUpgradeTraits& Traits = Hero->GetAbilities()[Index].Ability.Traits;
+	FAbilityUseOptions Options = Selection->GetAbilityUseOptions();
+	if (Traits.bChooseDamageOrPush) { Options.ModeId = Options.ModeId == TEXT("Push") ? TEXT("Damage") : TEXT("Push"); }
+	else if (Traits.bChoosePushDirection) { Options.ModeId = Options.ModeId == TEXT("Pull") ? TEXT("Push") : TEXT("Pull"); }
+	else { return; }
+	Selection->SetAbilityUseOptions(Options);
+}
+
+void UBattleActionPanelWidget::TogglePushDistance()
+{
+	if (!Selection.IsValid() || Selection->GetState() != ESelectionState::Aiming) { return; }
+	FAbilityUseOptions Options = Selection->GetAbilityUseOptions();
+	Options.PushDistance = Options.PushDistance == 2 ? 1 : 2;
+	Selection->SetAbilityUseOptions(Options);
+}
+
 void UBattleActionPanelWidget::Refresh()
 {
 	if (!Selection.IsValid() || !Battle.IsValid() || !Battle->IsPlayerTurn() || Selection->GetSelectedHero() == nullptr)
@@ -104,12 +144,71 @@ void UBattleActionPanelWidget::Refresh()
 	}
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	const AHeroUnit* Hero = Selection->GetSelectedHero();
+	const int32 AbilityIndex = Selection->GetSelectedAbility();
+	const FResolvedAbility* Ability = Selection->GetState() == ESelectionState::Aiming && Hero->GetAbilities().IsValidIndex(AbilityIndex)
+		? &Hero->GetAbilities()[AbilityIndex].Ability : nullptr;
+	const bool bChooseMode = Ability && (Ability->Traits.bChooseDamageOrPush || Ability->Traits.bChoosePushDirection);
+	AbilityModeButton->SetVisibility(bChooseMode ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	const FAbilityUseOptions& Options = Selection->GetAbilityUseOptions();
+	if (bChooseMode)
+	{
+		const bool bDamage = Ability->Traits.bChooseDamageOrPush && Options.ModeId != TEXT("Push");
+		const FString ModeLabel = bDamage ? TEXT("Урон") : (Options.ModeId == TEXT("Pull") ? TEXT("Притягивание") : TEXT("Толчок"));
+		AbilityModeText->SetText(FText::FromString(FString::Printf(TEXT("Режим: %s (сменить)"), *ModeLabel)));
+	}
+	PushDistanceButton->SetVisibility(Ability && Ability->Traits.bChoosePushDistance ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	PushDistanceText->SetText(FText::FromString(FString::Printf(TEXT("Смещение: %d кл. (сменить)"), Options.PushDistance == 2 ? 2 : 1)));
+	DashStopButton->SetVisibility(Ability && Ability->Traits.bChooseDashStop ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	Cast<UTextBlock>(DashStopButton->GetContent())->SetText(FText::FromString(FString::Printf(TEXT("Остановиться за %d кл. до цели (сменить)"), Options.DashStopDistance)));
+	const bool LockedTarget = Ability && Selection->HasAbilityTarget();
+	ConfirmAbilityButton->SetVisibility(LockedTarget ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	ConfirmAbilityButton->SetIsEnabled(Selection->CanConfirmAbilityTarget());
+	if (Ability)
+	{
+		auto ModeOption = Options;
+		if (Ability->Traits.bChooseDamageOrPush) { ModeOption.ModeId = Options.ModeId == TEXT("Push") ? TEXT("Damage") : TEXT("Push"); }
+		else { ModeOption.ModeId = Options.ModeId == TEXT("Pull") ? TEXT("Push") : TEXT("Pull"); }
+		AbilityModeButton->SetIsEnabled(bChooseMode && Selection->CanSetAbilityUseOptions(ModeOption));
+		auto DistanceOption = Options; DistanceOption.PushDistance = Options.PushDistance == 2 ? 1 : 2;
+		PushDistanceButton->SetIsEnabled(Selection->CanSetAbilityUseOptions(DistanceOption));
+		bool CanChangeStop = false;
+		for (int32 Stop = 0; Stop <= 2; ++Stop)
+		{
+			auto StopOption = Options; StopOption.DashStopDistance = Stop;
+			CanChangeStop |= Stop != Options.DashStopDistance && Selection->CanSetAbilityUseOptions(StopOption);
+		}
+		DashStopButton->SetIsEnabled(CanChangeStop);
+	}
+	ClearFollowUpButton->SetVisibility(LockedTarget && Ability->Traits.bFollowUpOnKill ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	TileChoices->ClearChildren();
+	if (LockedTarget)
+	{
+		auto AddTile = [&](FIntPoint Tile, bool FollowUp)
+		{
+			auto* B = WidgetTree->ConstructWidget<UAbilityTileChoiceButton>(); B->Panel = this; B->Tile = Tile; B->bFollowUp = FollowUp;
+			auto* T = WidgetTree->ConstructWidget<UTextBlock>(); T->SetMargin(FMargin(4));
+			bool Selected = FollowUp ? Options.bHasFollowUpTile && Options.FollowUpTile == Tile : !Options.bSelectAreaSubset;
+			if (!FollowUp && Options.bSelectAreaSubset)
+			{
+				FAbilityCast Cast; auto Base = Options; Base.bSelectAreaSubset = false; Base.SelectedAreaOffsets.Reset(); Base.bHasFollowUpTile = false; Base.FollowUpTile = FIntPoint::ZeroValue;
+				if (FAbilityRules::MakeCast(Battle->MakeSimState(), Hero->UnitId, *Ability, Selection->GetAbilityTarget(), Cast, Base))
+				{
+					const auto Inverse = Cast.Direction == EGridDirection::Up ? EGridDirection::Down : Cast.Direction == EGridDirection::Down ? EGridDirection::Up : Cast.Direction;
+					Selected = Options.SelectedAreaOffsets.Contains(FAbilityRules::RotateOffset(Tile - Cast.TargetPoint, Inverse));
+				}
+			}
+			T->SetText(FText::FromString(FString::Printf(TEXT("[%s] %s (%d,%d)"), Selected ? TEXT("+") : TEXT(" "), FollowUp ? TEXT("Отход") : TEXT("Клетка области"), Tile.X, Tile.Y)));
+			B->SetContent(T); TileChoices->AddChild(B); B->OnClicked.AddDynamic(B, &UAbilityTileChoiceButton::Choose);
+		};
+		for (FIntPoint Tile : Selection->GetAbilityChoiceTiles(false)) { AddTile(Tile, false); }
+		for (FIntPoint Tile : Selection->GetAbilityChoiceTiles(true)) { AddTile(Tile, true); }
+	}
 	FString Mode;
 	switch (Selection->GetState())
 	{
 	case ESelectionState::Interacting: Mode = TEXT("ПКМ по соседней печати или тайнику."); break;
 	case ESelectionState::Evacuating: Mode = TEXT("ПКМ по зоне под героем."); break;
-	case ESelectionState::Aiming: Mode = TEXT("ПКМ по цели — применить способность."); break;
+	case ESelectionState::Aiming: Mode = LockedTarget ? TEXT("Цель выбрана. Проверьте область и отход; подтвердите применение. Esc — отмена.") : TEXT("ПКМ по цели — выбрать или применить способность."); break;
 	case ESelectionState::ConfirmEvacuation: Mode = TEXT("Подтвердите направление или отмените выбор."); break;
 	default: Mode = TEXT("ПКМ по клетке — перемещение."); break;
 	}
@@ -133,4 +232,27 @@ void UBattleActionPanelWidget::Refresh()
 		Pending.Direction == EEvacuationDirection::Forward ? NSLOCTEXT("BattleActions", "Forward", "вперёд") : NSLOCTEXT("BattleActions", "Entrance", "ко входу"),
 		FText::AsNumber(Names.Num()), FText::FromString(FString::Join(Names, TEXT(", "))),
 		Pending.bRetainsMainReward ? NSLOCTEXT("BattleActions", "Retained", "сохраняется") : NSLOCTEXT("BattleActions", "Lost", "не будет получена")));
+}
+
+void UAbilityTileChoiceButton::Choose() { if (Panel && GetIsEnabled()) { Panel->ChooseTile(Tile, bFollowUp); } }
+void UBattleActionPanelWidget::ChooseTile(FIntPoint Tile, bool bFollowUp)
+{
+ if (Selection.IsValid()) { Selection->ChooseAbilityTile(Tile, bFollowUp); }
+}
+void UBattleActionPanelWidget::ToggleDashStop()
+{
+ if (!Selection.IsValid() || Selection->GetState() != ESelectionState::Aiming) { return; }
+ auto Options = Selection->GetAbilityUseOptions();
+ for (int32 Attempt = 1; Attempt <= 2; ++Attempt)
+ {
+  auto Candidate = Options; Candidate.DashStopDistance = (Options.DashStopDistance + Attempt) % 3;
+  if (Selection->SetAbilityUseOptions(Candidate)) { return; }
+ }
+}
+void UBattleActionPanelWidget::ConfirmAbility() { if (Selection.IsValid()) { Selection->ConfirmAbilityTarget(); } }
+void UBattleActionPanelWidget::ClearFollowUp()
+{
+ if (!Selection.IsValid()) { return; }
+ auto Options = Selection->GetAbilityUseOptions(); Options.bHasFollowUpTile = false; Options.FollowUpTile = FIntPoint::ZeroValue;
+ Selection->SetAbilityUseOptions(Options);
 }

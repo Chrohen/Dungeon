@@ -4,6 +4,9 @@
 #include "Save/DungeonSaveGame.h"
 #include "Save/DungeonSaveStorage.h"
 #include "Units/HeroUnit.h"
+#include "Progression/HeroProgressionRules.h"
+#include "Battle/BattleSubsystem.h"
+#include "Engine/World.h"
 
 int32 UExpeditionSubsystem::GetHirePrice() const { return FTownRules::HirePrice(State); }
 
@@ -105,10 +108,70 @@ bool UExpeditionSubsystem::HireHero(UUnitDefinition* Definition, const FText& Na
 	FHeroRecord& Hero = Next.Heroes.AddDefaulted_GetRef();
 	Hero.HeroId = FGuid::NewGuid(); Hero.Name = Name.IsEmpty() ? Definition->DisplayName : Name;
 	Hero.Definition = Definition; Hero.Health = Hero.MaxHealth = Definition->MaxHealth;
+	FHeroProgressionRules::Initialize(Hero);
 	const FGuid NewId = Hero.HeroId;
 	FTownHireTransaction& Receipt = Next.HireTransactions.AddDefaulted_GetRef();
 	Receipt.OperationId = OperationId; Receipt.HeroId = NewId; Receipt.Price = Price;
 	Next.TownGold -= Price; ++Next.HiresThisVisit;
 	if (!CommitTownState(MoveTemp(Next), Error)) { return false; }
 	OutHeroId = NewId; return true;
+}
+
+bool UExpeditionSubsystem::CanChangeProgression(const FGuid& HeroId, FString& Error) const
+{
+	Error.Reset();
+	const FHeroRecord* Hero = FindHero(HeroId);
+	const FExpeditionState& E = State.Expedition;
+	if (!Hero || Hero->bPermanentlyDead || (E.Phase != EExpeditionPhase::Town
+		&& (E.Phase != EExpeditionPhase::Result || E.Results.IsEmpty() || !E.Results.Last().IsMainRewardEligible()
+			|| !E.Results.Last().GetSurvivorIds().Contains(HeroId))))
+	{ Error = TEXT("Progression requires a living hero in town or a surviving participant after a successful floor."); return false; }
+	return true;
+}
+
+bool UExpeditionSubsystem::PurchaseUpgrade(const FGuid& HeroId, FName AcquisitionId, FString& Error)
+{
+	if (!CanChangeProgression(HeroId, Error)) { return false; }
+	FExpeditionSaveState Next = State;
+	FHeroRecord* Hero = Next.Heroes.FindByPredicate([&](const FHeroRecord& H) { return H.HeroId == HeroId; });
+	if (!FHeroProgressionRules::Purchase(*Hero, AcquisitionId, Error)) { return false; }
+	if (State.Expedition.Phase == EExpeditionPhase::Town) { return CommitTownState(MoveTemp(Next), Error); }
+	UBattleSubsystem* Battle = ActiveBattle.Get();
+	if (!Battle) { Error = TEXT("The expedition has no active result checkpoint."); return false; }
+	if (!Battle->CommitProgressionState(Next, Error)) { return false; }
+	State = MoveTemp(Next); return true;
+}
+
+bool UExpeditionSubsystem::SetLoadout(const FGuid& HeroId, const TArray<FName>& Slots, FString& Error)
+{
+	if (!CanChangeProgression(HeroId, Error)) { return false; }
+	FExpeditionSaveState Next = State;
+	FHeroRecord* Hero = Next.Heroes.FindByPredicate([&](const FHeroRecord& H) { return H.HeroId == HeroId; });
+	if (!FHeroProgressionRules::SetLoadout(*Hero, Slots, Error)) { return false; }
+	if (State.Expedition.Phase == EExpeditionPhase::Town) { return CommitTownState(MoveTemp(Next), Error); }
+	UBattleSubsystem* Battle = ActiveBattle.Get();
+	if (!Battle) { Error = TEXT("The expedition has no active result checkpoint."); return false; }
+	if (!Battle->CommitProgressionState(Next, Error)) { return false; }
+	State = MoveTemp(Next); return true;
+}
+
+bool UExpeditionSubsystem::PreviewRespec(const FGuid& HeroId, FHeroRespecPreview& Out, FString& Error) const
+{
+	Error.Reset(); Out = {};
+	if (State.Expedition.Phase != EExpeditionPhase::Town)
+	{ Error = TEXT("Respec is available only in town."); return false; }
+	const FHeroRecord* Hero = FindHero(HeroId);
+	if (!Hero) { Error = TEXT("Hero not found."); return false; }
+	return FHeroProgressionRules::PreviewRespec(*Hero, Out, Error);
+}
+
+bool UExpeditionSubsystem::RespecHero(const FGuid& HeroId, FString& Error)
+{
+	FHeroRespecPreview Preview;
+	if (!PreviewRespec(HeroId, Preview, Error)) { return false; }
+	FExpeditionSaveState Next = State;
+	FHeroRecord* Hero = Next.Heroes.FindByPredicate([&](const FHeroRecord& H) { return H.HeroId == HeroId; });
+	if (!FHeroProgressionRules::Respec(*Hero, Next.TownGold, Error)) { return false; }
+	// Gold, refunded points, stats, learned abilities and slots share a single durable commit.
+	return CommitTownState(MoveTemp(Next), Error);
 }

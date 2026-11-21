@@ -1,4 +1,5 @@
 #include "UI/BattleResultWidget.h"
+#include "UI/HeroProgressionWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "Battle/BattleSubsystem.h"
 #include "Expedition/ExpeditionSubsystem.h"
@@ -42,6 +43,10 @@ void UBattleResultWidget::NativeOnInitialized()
 	};
 	AddButton(PrimaryButton, PrimaryText, TEXT("PrimaryButton")); AddButton(SecondaryButton, SecondaryText, TEXT("SecondaryButton"));
 
+	TObjectPtr<UTextBlock> ProgressionText;
+	AddButton(ProgressionButton, ProgressionText, TEXT("ProgressionButton"));
+	ProgressionText->SetText(FText::FromString(TEXT("Развитие и оснащение")));
+	ProgressionButton->OnClicked.AddDynamic(this, &UBattleResultWidget::OpenProgression);
 	PrimaryButton->OnClicked.AddUniqueDynamic(this, &UBattleResultWidget::OnPrimaryClicked);
 	SecondaryButton->OnClicked.AddUniqueDynamic(this, &UBattleResultWidget::OnSecondaryClicked);
 	Hide();
@@ -130,6 +135,7 @@ FText UBattleResultWidget::MakeFloorSummary(const FFloorResult& Result)
 void UBattleResultWidget::ShowScreen(EBattleResultScreen NewScreen)
 {
 	Screen = NewScreen;
+	ProgressionButton->SetVisibility(FrozenResult.IsCommitted() && FrozenResult.IsMainRewardEligible() && TransitionRequest == EFloorTransitionRequest::None && Screen != EBattleResultScreen::None ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	if (Screen == EBattleResultScreen::None)
 	{
 		SetVisibility(ESlateVisibility::Collapsed);
@@ -286,4 +292,13 @@ void UBattleResultWidget::RestartBattle()
 		return;
 	}
 	GameMode->RestartBattle();
+}
+
+void UBattleResultWidget::OpenProgression()
+{
+ const UBattleSubsystem* B = DungeonUI::GetBattle(*this);
+ const UExpeditionSubsystem* E = B ? B->GetExpedition() : nullptr;
+ if (E && E->GetExpedition().Phase == EExpeditionPhase::Result && FrozenResult.IsCommitted()
+  && FrozenResult.IsMainRewardEligible() && TransitionRequest == EFloorTransitionRequest::None)
+ { UHeroProgressionWidget::Open(GetOwningPlayer()); }
 }

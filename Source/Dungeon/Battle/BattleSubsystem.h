@@ -23,6 +23,7 @@ class UDungeonSaveGame;
 class UFloorDefinition;
 class UExpeditionSubsystem;
 struct FHeroRecord;
+struct FExpeditionSaveState;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogDungeonBattle, Log, All);
 
@@ -86,6 +87,7 @@ public:
 	// Save only a complete player turn state or a finished battle.
 	UFUNCTION(BlueprintCallable, Category = "Save")
 	bool SaveBattle();
+	bool CommitProgressionState(const FExpeditionSaveState& Next, FString& Error);
 
 	UFUNCTION(BlueprintCallable, Category = "Save")
 	bool LoadBattle(ADungeonGridActor* InGrid);
@@ -126,11 +128,13 @@ public:
 
 	// FAbilityRules::GetSelectableTiles для способности юнита. Out заменяется. false (Out пуст), если юнита
 	// нет, он мёртв или индекс способности вне списка; иначе true, даже если клеток нет
-	bool GetSelectableTiles(const ADungeonUnit* Unit, int32 AbilityIndex, TArray<FIntPoint>& Out) const;
+	bool GetSelectableTiles(const ADungeonUnit* Unit, int32 AbilityIndex, TArray<FIntPoint>& Out,
+		const FAbilityUseOptions& Options = {}) const;
 
 	// MakeCast и Preview на снимке, состояние боя не меняется. false, если клетка недопустима
 	// (или юнита / способности нет), Out при этом пуст
-	bool PreviewAbility(const ADungeonUnit* Unit, int32 AbilityIndex, FIntPoint SelectedTile, FAbilityOutcome& Out) const;
+	bool PreviewAbility(const ADungeonUnit* Unit, int32 AbilityIndex, FIntPoint SelectedTile, FAbilityOutcome& Out,
+		const FAbilityUseOptions& Options = {}) const;
 
 	// Применение способности: Simulate на снимке, перезарядка, MarkActed для героя, ApplyOutcome, делегаты,
 	// RebuildIntentViews. Проверок не делает: вызывается только из UUseAbilityAction и UResolveIntentAction.

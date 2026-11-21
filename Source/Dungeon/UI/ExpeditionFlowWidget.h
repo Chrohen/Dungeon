@@ -12,7 +12,7 @@ class UTextBlock;
 class UFloorDefinition;
 
 UENUM()
-enum class EExpeditionUIAction : uint8 { Inspect, Hire, Move, Depart, ConfirmDeparture, CancelDeparture };
+enum class EExpeditionUIAction : uint8 { Inspect, Hire, Move, Depart, ConfirmDeparture, CancelDeparture, Progression };
 
 // Carries a stable record ID, never a battle actor or roster index.
 UCLASS()

@@ -47,16 +47,22 @@ public:
 
 	// Shared effect filter. Objects are damage-only recipients and never have a team.
 	static bool PassesFilter(const FBattleSimState& S, int32 SourceId, FBattleTargetRef Target, const FAbilityEffect& Effect);
+	// Validate unlocked and applicable options against an unfiltered cast on the current field.
+	// Neither the state nor the cast is modified. Shared by targeting, preview and execution.
+	static bool ValidateUseOptions(const FBattleSimState& S, const FResolvedAbility& A,
+		const FAbilityCast& Cast, const FAbilityUseOptions& Options);
 
 	// Полная проверка наведения и построение применения. Out меняется только при успехе
-	static bool MakeCast(const FBattleSimState& S, int32 SourceId, const FResolvedAbility& A, FIntPoint SelectedTile, FAbilityCast& Out);
+	static bool MakeCast(const FBattleSimState& S, int32 SourceId, const FResolvedAbility& A, FIntPoint SelectedTile, FAbilityCast& Out,
+		const FAbilityUseOptions& Options = {}, EAbilityCastFailure* Failure = nullptr);
 
 	// Применение по намерению без проверки наведения и требования. false, если источника нет
 	// в снимке или он мёртв. Out меняется только при успехе
 	static bool MakeIntentCast(const FBattleSimState& S, int32 SourceId, const FResolvedAbility& A, const FMonsterIntent& Intent, FAbilityCast& Out);
 
 	// Все клетки поля, для которых MakeCast успешен
-	static void GetSelectableTiles(const FBattleSimState& S, int32 SourceId, const FResolvedAbility& A, TArray<FIntPoint>& Out);
+	static void GetSelectableTiles(const FBattleSimState& S, int32 SourceId, const FResolvedAbility& A, TArray<FIntPoint>& Out,
+		const FAbilityUseOptions& Options = {});
 
 	// Область действия от точки цели. Клетки вне поля и тайл источника (без bAffectsSource) убираются
 	static void BuildArea(const FGridModel& Grid, FIntPoint SourcePos, FIntPoint Target, EGridDirection Dir, const FAbilityAreaSpec& Spec, FAffectedArea& Out);

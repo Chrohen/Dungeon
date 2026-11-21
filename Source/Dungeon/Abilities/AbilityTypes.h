@@ -8,6 +8,8 @@
 
 class UAbilityDefinition;
 
+enum class EAbilityCastFailure : uint8 { None, InvalidTarget, InvalidUseOptions };
+
 // Форма области, в которой можно выбрать клетку цели
 UENUM(BlueprintType)
 enum class ETargetingShape : uint8
@@ -225,6 +227,74 @@ struct FAbilityParamValue
 	int32 Value = 0;
 };
 
+// Narrow progression features, independent of the legacy ability level.
+USTRUCT(BlueprintType)
+struct FAbilityUpgradeTraits
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bChoosePushDistance = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bChoosePushDirection = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bChooseDamageOrPush = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bChooseAreaSubset = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bChooseDashStop = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bSafeAllyPull = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bFollowUpOnKill = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 WoundedDamageBonus = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 CollisionDamageBonus = 0;
+};
+
+// Independent acquisitions are applied after unit overrides and ability levels.
+USTRUCT(BlueprintType)
+struct FAbilityUpgrade
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName UpgradeId;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FAbilityParamValue> Changes;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FAbilityUpgradeTraits Traits;
+};
+
+USTRUCT(BlueprintType)
+struct FLearnedAbilityRecord
+{
+	GENERATED_BODY()
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	FName AbilityId;
+	UPROPERTY(SaveGame, BlueprintReadOnly)
+	TArray<FName> UpgradeIds;
+};
+
+USTRUCT(BlueprintType)
+struct FAbilityUseOptions
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName ModeId;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 PushDistance = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	TArray<FIntPoint> SelectedAreaOffsets;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bSelectAreaSubset = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 DashStopDistance = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bHasFollowUpTile = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FIntPoint FollowUpTile = FIntPoint::ZeroValue;
+};
+
 // Изменения уровня относительно предыдущего
 USTRUCT(BlueprintType)
 struct FAbilityLevel
@@ -272,6 +342,8 @@ struct FResolvedAbility
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	int32 Cooldown = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FAbilityUpgradeTraits Traits;
 };
 
 // Способность юнита в бою: итоговые значения, уровень, оставшаяся перезарядка и ход использования
@@ -377,6 +449,8 @@ struct FAbilityCast
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	FAffectedArea Area;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FAbilityUseOptions Options;
 };
 
 // Одно изменение боя. Значения полей по типам событий - TD 5.3

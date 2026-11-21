@@ -129,8 +129,21 @@ void UHeroPanelWidget::RebuildAbilityButtons()
 		return;
 	}
 
-	for (int32 Index = 0; Index < Unit->GetAbilities().Num(); ++Index)
+	const bool bProgression = Unit->Definition && Unit->Definition->Progression;
+	const int32 Count = bProgression ? 2 : Unit->GetAbilities().Num();
+	for (int32 Index = 0; Index < Count; ++Index)
 	{
+		if (bProgression && (Index >= Unit->OpenAbilitySlots || !Unit->GetAbilities().IsValidIndex(Index)
+			|| !Unit->GetAbilities()[Index].Ability.Definition))
+		{
+			UTextBlock* Placeholder = NewObject<UTextBlock>(this);
+			const FText Caption = Index >= Unit->OpenAbilitySlots
+				? NSLOCTEXT("HeroPanel", "LockedSlot", "Откроется на уровне 3")
+				: NSLOCTEXT("HeroPanel", "EmptySlot", "Пустой слот");
+			Placeholder->SetText(Caption); Placeholder->SetToolTipText(Caption);
+			Placeholder->SetWrapTextAt(140.f); AbilitiesBox->AddChildToHorizontalBox(Placeholder);
+			continue;
+		}
 		UAbilityButtonWidget* Button = CreateWidget<UAbilityButtonWidget>(this, AbilityButtonClass);
 		if (Button == nullptr)
 		{

@@ -17,6 +17,8 @@
 #include "Units/MonsterUnit.h"
 #include "UObject/Class.h"
 #include "UObject/StrongObjectPtr.h"
+#include "Progression/HeroProgressionRules.h"
+#include "Save/DungeonSaveStorage.h"
 
 namespace
 {
@@ -185,6 +187,9 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 	{
 		return RejectSave(Error, TEXT("The save version or sequence is not supported."));
 	}
+	if (Save.bHasExpedition && Save.Version < 8 && Save.ExpeditionState.Heroes.ContainsByPredicate([](const FHeroRecord& H)
+		{ const UUnitDefinition* D = H.Definition.LoadSynchronous(); return D && D->Progression; }))
+	{ return RejectSave(Error, TEXT("This legacy expedition lacks progression records. Start a new game with the target progression profile.")); }
 	if (Save.bTownOnly)
 	{
 		if (Save.Version < 7 || !Save.bHasExpedition || Save.ExpeditionState.Expedition.Phase != EExpeditionPhase::Town
@@ -248,11 +253,14 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 	for (const FDungeonUnitSaveState& State : Save.Units)
 	{
 		UUnitDefinition* Definition = State.Definition.LoadSynchronous();
+		const FHeroRecord* Persistent = Save.bHasExpedition && State.Team == EUnitTeam::Hero
+			? Save.ExpeditionState.Heroes.FindByPredicate([&](const FHeroRecord& H) { return H.HeroId == State.HeroId; }) : nullptr;
+		const int32 MaxHealth = Persistent ? Persistent->MaxHealth : (Definition ? Definition->MaxHealth : 0);
 		if (!IsValid(Definition) || Definition->UnitClass == nullptr
 			|| Definition->UnitClass->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists)
 			|| Definition->MaxHealth < 1 || Definition->MovePoints < 0
 			|| !IsSaveEnumValid(State.Team) || State.UnitId < 0 || State.UnitId >= Save.NextUnitId || Ids.Contains(State.UnitId)
-			|| State.Level < 1 || State.Health < 0 || State.Health > Definition->MaxHealth
+			|| State.Level < 1 || State.Health < 0 || State.Health > MaxHealth
 			|| State.bAlive != (State.Health > 0) || State.Experience < 0 || State.UnspentPoints < 0
 			|| !Model.IsInside(State.GridPosition))
 		{
@@ -294,6 +302,7 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 		}
 		for (const FUnitAbilityState& Ability : State.Abilities)
 		{
+			if (Persistent && Definition->Progression && !Ability.Ability.Definition && Ability.RemainingCooldown == 0 && Ability.UsedOnTurn == INDEX_NONE) { continue; }
 			if (!ValidateSavedAbility(Ability, Save.TurnNumber, Error))
 			{
 				return false;
@@ -541,6 +550,16 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 				|| Hero->OpenAbilitySlots != Unit.OpenAbilitySlots || Unit.Experience != Unit.ExperienceSixths / 6
 				|| (E.Phase != EExpeditionPhase::Town && (Hero->Health != Unit.Health || Hero->bPermanentlyDead != !Unit.bAlive)))
 			{ return RejectSave(Error, TEXT("The battle hero projection differs from its persistent record.")); }
+			if (Unit.Definition.Get()->Progression)
+			{
+				const TArray<FUnitAbilityState> Expected = FHeroProgressionRules::BuildLoadout(*Hero);
+				if (Expected.Num() != Unit.Abilities.Num()) { return RejectSave(Error, TEXT("Saved abilities differ from the equipped slots.")); }
+				for (int32 Index = 0; Index < Expected.Num(); ++Index)
+				{
+					if (Expected[Index].Level != Unit.Abilities[Index].Level || !FResolvedAbility::StaticStruct()->CompareScriptStruct(&Expected[Index].Ability, &Unit.Abilities[Index].Ability, 0))
+					{ return RejectSave(Error, TEXT("Saved ability parameters differ from acquired upgrades.")); }
+				}
+			}
 		}
 		if (Save.Phase == EBattlePhase::Finished && !FFloorResult::StaticStruct()->CompareScriptStruct(&Save.FloorResult, &E.Results.Last(), 0))
 		{ return RejectSave(Error, TEXT("The frozen result and expedition commit differ.")); }
@@ -608,6 +627,12 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 		}
 		// Construction scripts must not replace the saved values.
 		ApplySavedUnitState(*Unit, State);
+		if (Save.bHasExpedition && State.Team == EUnitTeam::Hero)
+		{
+			const FHeroRecord* Record = Save.ExpeditionState.Heroes.FindByPredicate([&](const FHeroRecord& H) { return H.HeroId == State.HeroId; });
+			if (Record) { Unit->ProgressionMaxHealth = Record->MaxHealth; Unit->ProgressionMovementBonus = Record->MovementBonus; }
+		}
+		if (AHeroUnit* Hero = Cast<AHeroUnit>(Unit)) { Hero->bHasProgressionBuild = Unit->Definition && Unit->Definition->Progression; }
 		Unit->SetActorHiddenInGame(true);
 		Unit->SetActorEnableCollision(false);
 	}
@@ -616,7 +641,7 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 	ResetBattleState(SavedConfig.Get(), InGrid);
 	InGrid->BuildFromConfig(SavedConfig.Get());
 	Expedition = SavedExpedition;
-	if (Expedition != nullptr) { Expedition->RestoreState(Save.ExpeditionState, Error); }
+	if (Expedition != nullptr) { Expedition->RestoreState(Save.ExpeditionState, Error); Expedition->ActiveBattle = this; }
 	TurnNumber = Save.TurnNumber;
 	CurrentWave = Save.CurrentWave;
 	TotalWaves = Save.TotalWaves;
@@ -692,6 +717,32 @@ bool UBattleSubsystem::RestoreSave(const UDungeonSaveGame& Save, ADungeonGridAct
 	else if (CurrentPhase == EBattlePhase::Finished)
 	{
 		OnBattleEnded.Broadcast(Result);
+	}
+	return true;
+}
+
+bool UBattleSubsystem::CommitProgressionState(const FExpeditionSaveState& Next, FString& Error)
+{
+	if (bApplyingAction || bIsTransitioning || bRestoringSave || bCheckingBattleEnd || bNotifyingBattleEnd
+		|| !Expedition || CurrentPhase != EBattlePhase::Finished || !FloorResult.IsMainRewardEligible()
+		|| Next.Expedition.Phase != EExpeditionPhase::Result || !UExpeditionSubsystem::ValidateState(Next, Error))
+	{ Error = TEXT("Progression requires a committed successful floor."); return false; }
+	UDungeonSaveGame* Save = NewObject<UDungeonSaveGame>();
+	if (!CaptureSave(*Save, Error)) { return false; }
+	Save->ExpeditionState = Next;
+	for (FDungeonUnitSaveState& Unit : Save->Units)
+	{
+		if (Unit.Team != EUnitTeam::Hero) { continue; }
+		const FHeroRecord* Hero = Next.Heroes.FindByPredicate([&](const FHeroRecord& H) { return H.HeroId == Unit.HeroId; });
+		if (!Hero) { Error = TEXT("Missing progression hero."); return false; }
+		Unit.Health = Hero->Health; Unit.UnspentPoints = Hero->UnspentPoints;
+		if (Unit.Definition.Get()->Progression) { Unit.Abilities = FHeroProgressionRules::BuildLoadout(*Hero); }
+	}
+	if (!ValidateSave(*Save, Error) || (bAutoSaveEnabled && !FDungeonSaveStorage::Save(AutoSaveSlot, *Save, Error))) { return false; }
+	for (AHeroUnit* Hero : GetHeroes())
+	{
+		const FHeroRecord* Record = Next.Heroes.FindByPredicate([&](const FHeroRecord& H) { return H.HeroId == Hero->HeroId; });
+		if (Record) { Hero->ApplyRecord(*Record); Hero->RefreshVisuals(); }
 	}
 	return true;
 }

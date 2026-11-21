@@ -1,4 +1,6 @@
 #include "UI/ExpeditionFlowWidget.h"
+#include "UI/HeroProgressionWidget.h"
+#include "UI/AbilityButtonWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Components/Border.h"
@@ -169,25 +171,15 @@ void UExpeditionFlowWidget::BuildTown()
 			*XP(H->ExperienceSixths), *XP(FHeroProgressionRules::NextLevelExperienceSixths(H->Level)),
 			*XP(FHeroProgressionRules::NextLevelExperienceSixths(H->Level) - H->ExperienceSixths)));
 		Text(Hero, TEXT("Экипированные способности"), 19);
-		// Until 6.5 loadouts come from the class definition; display them in slot order.
+		const TArray<FUnitAbilityState> Loadout = FHeroProgressionRules::BuildLoadout(*H);
+		Button(Hero, TEXT("Развитие и оснащение"), EExpeditionUIAction::Progression);
 		for (int32 LayoutSlot = 0; LayoutSlot < 2; ++LayoutSlot)
 		{
-			const FUnitAbilityEntry* Entry = Def && Def->Abilities.IsValidIndex(LayoutSlot) ? &Def->Abilities[LayoutSlot] : nullptr;
-			const UAbilityDefinition* Ability = Entry ? Entry->Ability.Get() : nullptr;
+			const FResolvedAbility* Resolved = Loadout.IsValidIndex(LayoutSlot) ? &Loadout[LayoutSlot].Ability : nullptr;
+			const UAbilityDefinition* Ability = Resolved ? Resolved->Definition.Get() : nullptr;
 			UTextBlock* Label = Text(Hero, FString::Printf(TEXT("[ %d ] %s"), LayoutSlot + 1,
 				LayoutSlot >= H->OpenAbilitySlots ? TEXT("Откроется на уровне 3") : Ability ? *Ability->DisplayName.ToString() : TEXT("Не назначено")));
-			if (Ability && LayoutSlot < H->OpenAbilitySlots)
-			{
-				const FResolvedAbility Resolved = FAbilityParams::Resolve(Entry->Ability, Entry->Overrides, Entry->Level);
-				FString Tooltip = FString::Printf(TEXT("%s\n%s\nДальность: %d–%d\nПерезарядка: %d"),
-					*Ability->DisplayName.ToString(), *Ability->Description.ToString(), Resolved.Targeting.MinRange, Resolved.Targeting.MaxRange, Resolved.Cooldown);
-				for (const FAbilityEffect& Effect : Resolved.Effects)
-				{
-					if (Effect.Type == EAbilityEffectType::Damage || Effect.Type == EAbilityEffectType::Heal)
-					{ Tooltip += FString::Printf(TEXT("\n%s: %d"), Effect.Type == EAbilityEffectType::Damage ? TEXT("Урон") : TEXT("Лечение"), Effect.Amount); }
-				}
-				Label->SetToolTipText(FText::FromString(Tooltip));
-			}
+			if (Ability && LayoutSlot < H->OpenAbilitySlots) { Label->SetToolTipText(UAbilityButtonWidget::MakeTooltipText(*Resolved)); }
 		}
 		const bool InParty = State.SelectedHeroIds.Contains(H->HeroId);
 		const FString Reason = !InParty && E->GetVacantPartySlots() == 0 ? TEXT("В отряде уже 3 героя") : FString();
@@ -289,6 +281,7 @@ void UExpeditionFlowWidget::HandleAction(EExpeditionUIAction Action, const FGuid
 	if (E->GetExpedition().Phase != EExpeditionPhase::Town) { return; }
 	if (Action == EExpeditionUIAction::CancelDeparture) { bConfirmingDeparture = false; Refresh(); return; }
 	if (bConfirmingDeparture && Action != EExpeditionUIAction::ConfirmDeparture) { return; }
+	if (Action == EExpeditionUIAction::Progression) { UHeroProgressionWidget::Open(GetOwningPlayer(), InspectedHeroId, FSimpleDelegate::CreateUObject(this, &UExpeditionFlowWidget::Refresh)); return; }
 	if (Action == EExpeditionUIAction::Inspect) { InspectedHeroId = Id; Refresh(); return; }
 	if (Action == EExpeditionUIAction::Depart || Action == EExpeditionUIAction::ConfirmDeparture)
 	{

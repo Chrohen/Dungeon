@@ -47,10 +47,13 @@ public:
 	FText GetDisplayName() const;
 
 	// Refreshes the actor projection; progression changes only in expedition transactions.
-	void ApplyRecord(const FHeroRecord& Record);
+	void ApplyRecord(const FHeroRecord& Record, bool bRebuildAbilities = true);
 	virtual void SetHealth(int32 NewHealth) override;
 
 	// Базовые деления здоровья и обесцвечивание: герой с bHasMoved и bHasActed получает
 	// overlay InactiveMaterial, иначе overlay снимается
 	virtual void RefreshVisuals() override;
+private:
+	friend class UBattleSubsystem;
+	bool bHasProgressionBuild = false;
 };

@@ -37,6 +37,8 @@ private:
 
 	UFUNCTION()
 	void OnSecondaryClicked();
+	UFUNCTION() void OpenProgression();
+	UPROPERTY() TObjectPtr<UButton> ProgressionButton;
 
 	void ShowScreen(EBattleResultScreen NewScreen);
 

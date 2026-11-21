@@ -56,6 +56,9 @@ public:
 	// Текущее здоровье
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Unit")
 	int32 Health = 0;
+	// Battle projection of permanent progression; zero uses the legacy definition.
+	int32 ProgressionMaxHealth = 0;
+	int32 ProgressionMovementBonus = 0;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Unit")
 	bool bAlive = true;
@@ -75,10 +78,10 @@ public:
 	// Вызывает UBattleSubsystem
 	virtual void InitializeUnit(UUnitDefinition* Def, FIntPoint Coord, int32 InUnitId);
 
-	// Сейчас Definition->MovePoints (0 без Definition). Позже будет учитывать эффекты. Вызывает любой
+	// Definition movement plus the fixed progression bonus. Called by rules and UI.
 	int32 GetMovePoints() const;
 
-	// Definition->MaxHealth, 1 без Definition. Вызывает любой
+	// Fixed progression maximum, or the legacy definition maximum.
 	int32 GetMaxHealth() const;
 
 	int32 GetHealth() const { return Health; }

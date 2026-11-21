@@ -5,6 +5,21 @@
 
 namespace
 {
+	FIntPoint AreaOffsetForRight(const FAbilityCast& Cast, FIntPoint Tile)
+	{
+		const EGridDirection Inverse = Cast.Direction == EGridDirection::Up ? EGridDirection::Down :
+			(Cast.Direction == EGridDirection::Down ? EGridDirection::Up : Cast.Direction);
+		return FAbilityRules::RotateOffset(Tile - Cast.TargetPoint, Inverse);
+	}
+
+	void ApplyAreaSelection(FAbilityCast& Cast)
+	{
+		if (!Cast.Options.bSelectAreaSubset) { return; }
+		auto Selected = [&](FIntPoint Tile) { return Cast.Options.SelectedAreaOffsets.Contains(AreaOffsetForRight(Cast, Tile)); };
+		Cast.Area.bHasCenter &= Selected(Cast.Area.Center);
+		Cast.Area.Edge.RemoveAll([&](FIntPoint Tile) { return !Selected(Tile); });
+	}
+
 	bool HasClearLine(const FGridModel& Grid, FIntPoint From, FIntPoint To)
 	{
 		if (From == To || (From.X != To.X && From.Y != To.Y)) { return false; }
@@ -170,8 +185,10 @@ bool FAbilityRules::CheckRequirement(const FBattleSimState& S, int32 SourceId, F
 	return false;
 }
 
-bool FAbilityRules::MakeCast(const FBattleSimState& S, int32 SourceId, const FResolvedAbility& A, FIntPoint SelectedTile, FAbilityCast& Out)
+bool FAbilityRules::MakeCast(const FBattleSimState& S, int32 SourceId, const FResolvedAbility& A, FIntPoint SelectedTile, FAbilityCast& Out,
+	const FAbilityUseOptions& Options, EAbilityCastFailure* Failure)
 {
+	if (Failure) { *Failure = EAbilityCastFailure::InvalidTarget; }
 	// 1) источник жив, клетка внутри поля и в форме наведения
 	const FSimUnit* Source = S.FindUnit(SourceId);
 	if (Source == nullptr || !Source->IsOnField()
@@ -206,7 +223,89 @@ bool FAbilityRules::MakeCast(const FBattleSimState& S, int32 SourceId, const FRe
 
 	// 5) область
 	BuildArea(S.Grid, Source->Position, Cast.TargetPoint, Cast.Direction, A.Area, Cast.Area);
+	Cast.Options = Options;
+	if (!ValidateUseOptions(S, A, Cast, Options))
+	{
+		if (Failure) { *Failure = EAbilityCastFailure::InvalidUseOptions; }
+		return false;
+	}
+	ApplyAreaSelection(Cast);
 	Out = MoveTemp(Cast);
+	if (Failure) { *Failure = EAbilityCastFailure::None; }
+	return true;
+}
+
+bool FAbilityRules::ValidateUseOptions(const FBattleSimState& S, const FResolvedAbility& A,
+	const FAbilityCast& Cast, const FAbilityUseOptions& Options)
+{
+	const int32 SourceId = Cast.SourceId;
+	const FSimUnit* Source = S.FindUnit(SourceId);
+	if (!Source || !Source->IsOnField()) { return false; }
+	const FAbilityUpgradeTraits& Traits = A.Traits;
+	const bool bHasPush = A.Effects.ContainsByPredicate([](const FAbilityEffect& E) { return E.Type == EAbilityEffectType::Push; });
+	const bool bHasDamage = A.Effects.ContainsByPredicate([](const FAbilityEffect& E) { return E.Type == EAbilityEffectType::Damage; });
+	const bool bHasDash = A.Effects.ContainsByPredicate([](const FAbilityEffect& E) { return E.Type == EAbilityEffectType::MoveSource && E.MoveMode == ESourceMoveMode::Dash; });
+	const bool bConvertsDamageToPush = Traits.bChooseDamageOrPush && bHasDamage && Options.ModeId == TEXT("Push");
+	if (Options.PushDistance != 0 && (!Traits.bChoosePushDistance || (!bHasPush && !bConvertsDamageToPush)
+		|| (Options.PushDistance != 1 && Options.PushDistance != 2))) { return false; }
+	if (Options.DashStopDistance != 0 && (!Traits.bChooseDashStop || !bHasDash
+		|| (Options.DashStopDistance != 1 && Options.DashStopDistance != 2))) { return false; }
+	if (!Options.ModeId.IsNone())
+	{
+		const bool bDamageMode = Traits.bChooseDamageOrPush && bHasDamage && (Options.ModeId == TEXT("Damage") || Options.ModeId == TEXT("Push"));
+		const bool bDirectionMode = Traits.bChoosePushDirection && bHasPush && (Options.ModeId == TEXT("Push") || Options.ModeId == TEXT("Pull"));
+		if (!bDamageMode && !bDirectionMode) { return false; }
+	}
+	if ((!Options.SelectedAreaOffsets.IsEmpty() || Options.bSelectAreaSubset) && !Traits.bChooseAreaSubset) { return false; }
+	if (!Options.bSelectAreaSubset && !Options.SelectedAreaOffsets.IsEmpty()) { return false; }
+	if (Options.bSelectAreaSubset)
+	{
+		if (A.Area.Type == EAreaType::Tile) { return false; }
+		TSet<FIntPoint> Selected;
+		const TArray<FIntPoint> Tiles = Cast.Area.GetAllTiles();
+		for (FIntPoint Offset : Options.SelectedAreaOffsets)
+		{
+			// Compare with bounded field offsets before any arithmetic on untrusted values.
+			const bool bInArea = Tiles.ContainsByPredicate([&](FIntPoint Tile)
+			{
+				return AreaOffsetForRight(Cast, Tile) == Offset;
+			});
+			if (Offset.X == MIN_int32 || Offset.Y == MIN_int32 || Selected.Contains(Offset)) { return false; }
+			if (!bInArea) { return false; }
+			Selected.Add(Offset);
+		}
+	}
+	if (Options.DashStopDistance != 0)
+	{
+		const int32 Steps = Distance(Source->Position, Cast.TargetPoint) - Options.DashStopDistance;
+		if (Steps < 0) { return false; }
+		const FIntPoint Step = DirectionToOffset(Cast.Direction);
+		for (int32 Index = 1; Index <= Steps; ++Index)
+		{
+			const FIntPoint Tile = Source->Position + Step * Index;
+			if (!S.Grid.IsPassable(Tile) || S.Grid.IsOccupied(Tile)) { return false; }
+		}
+	}
+	if (Options.bHasFollowUpTile)
+	{
+		if (!Traits.bFollowUpOnKill || !bHasDamage || !S.Grid.IsInside(Options.FollowUpTile)) { return false; }
+		FBattleSimState Copy = S;
+		FAbilityOutcome Outcome;
+		FAbilityCast WithoutFollowUp = Cast;
+		WithoutFollowUp.Options = Options;
+		WithoutFollowUp.Options.bHasFollowUpTile = false;
+		ApplyAreaSelection(WithoutFollowUp);
+		Simulate(Copy, A, WithoutFollowUp, Outcome, false);
+		const FSimUnit* After = Copy.FindUnit(SourceId);
+		const bool bKilledEnemy = Outcome.Events.ContainsByPredicate([&](const FAbilityEvent& E)
+		{
+			const FSimUnit* Killed = S.FindUnit(E.UnitId);
+			return E.Type == EAbilityEventType::Death && Killed && Killed->Team != Source->Team;
+		});
+		if (!bKilledEnemy || !After || !After->IsOnField() || Distance(After->Position, Options.FollowUpTile) != 1
+			|| !Copy.Grid.IsPassable(Options.FollowUpTile) || Copy.Grid.IsOccupied(Options.FollowUpTile)) { return false; }
+	}
+	else if (Options.FollowUpTile != FIntPoint::ZeroValue) { return false; }
 	return true;
 }
 
@@ -235,7 +334,8 @@ bool FAbilityRules::MakeIntentCast(const FBattleSimState& S, int32 SourceId, con
 	return true;
 }
 
-void FAbilityRules::GetSelectableTiles(const FBattleSimState& S, int32 SourceId, const FResolvedAbility& A, TArray<FIntPoint>& Out)
+void FAbilityRules::GetSelectableTiles(const FBattleSimState& S, int32 SourceId, const FResolvedAbility& A, TArray<FIntPoint>& Out,
+	const FAbilityUseOptions& Options)
 {
 	Out.Reset();
 	FAbilityCast Cast;
@@ -243,7 +343,7 @@ void FAbilityRules::GetSelectableTiles(const FBattleSimState& S, int32 SourceId,
 	{
 		for (int32 X = 0; X < S.Grid.Width; ++X)
 		{
-			if (MakeCast(S, SourceId, A, FIntPoint(X, Y), Cast))
+			if (MakeCast(S, SourceId, A, FIntPoint(X, Y), Cast, Options))
 			{
 				Out.Add(FIntPoint(X, Y));
 			}
@@ -399,7 +499,7 @@ namespace
 		}
 	}
 
-	void ApplyPush(FBattleSimState& S, const FAbilityCast& Cast, const FAbilityEffect& Effect, int32 EffectIndex, const TArray<int32>& TargetIds, FAbilityOutcome& Out)
+	void ApplyPush(FBattleSimState& S, const FResolvedAbility& A, const FAbilityCast& Cast, const FAbilityEffect& Effect, int32 EffectIndex, const TArray<int32>& TargetIds, FAbilityOutcome& Out)
 	{
 		const FSimUnit* Source = S.FindUnit(Cast.SourceId);
 		if (Source == nullptr || Effect.PushDistance <= 0)
@@ -504,7 +604,9 @@ namespace
 				Event.To = Blocked;
 				Out.Events.Add(Event);
 
-				ApplyDamageEffect(S, Cast, EffectIndex, Item.UnitId, S.CollisionDamage, true, Out);
+				const bool bSafe = A.Traits.bSafeAllyPull && Effect.PushDirection == EPushDirection::TowardSource
+					&& S.FindUnit(Item.UnitId)->Team == Source->Team;
+				if (!bSafe) { ApplyDamageEffect(S, Cast, EffectIndex, Item.UnitId, S.CollisionDamage + A.Traits.CollisionDamageBonus, true, Out); }
 				if (OtherId != INDEX_NONE)
 				{
 					ApplyDamageEffect(S, Cast, EffectIndex, OtherId, S.CollisionDamage, true, Out);
@@ -531,7 +633,7 @@ namespace
 				return;
 			}
 			const FIntPoint Step = FAbilityRules::DirectionToOffset(Cast.Direction);
-			const int32 Steps = FAbilityRules::Distance(Start, Target);
+			const int32 Steps = FMath::Max(0, FAbilityRules::Distance(Start, Target) - Cast.Options.DashStopDistance);
 			for (int32 Index = 0; Index < Steps; ++Index)
 			{
 				if (!S.MoveUnit(Cast.SourceId, S.FindUnit(Cast.SourceId)->Position + Step))
@@ -621,14 +723,36 @@ void FAbilityRules::Simulate(FBattleSimState& S, const FResolvedAbility& A, cons
 	TArray<int32> TargetIds;
 	for (int32 EffectIndex = 0; EffectIndex < A.Effects.Num(); ++EffectIndex)
 	{
-		const FAbilityEffect& Effect = A.Effects[EffectIndex];
+		FAbilityEffect Effect = A.Effects[EffectIndex];
+		if (Effect.Type == EAbilityEffectType::Push)
+		{
+			if (Cast.Options.PushDistance != 0) { Effect.PushDistance = Cast.Options.PushDistance; }
+			if (A.Traits.bChoosePushDirection && !Cast.Options.ModeId.IsNone())
+			{ Effect.PushDirection = Cast.Options.ModeId == TEXT("Pull") ? EPushDirection::TowardSource : EPushDirection::AwayFromSource; }
+		}
+		if (Effect.Type == EAbilityEffectType::Damage && A.Traits.bChooseDamageOrPush && Cast.Options.ModeId == TEXT("Push"))
+		{
+			Effect.Type = EAbilityEffectType::Push; Effect.PushDistance = 1; Effect.PushDirection = EPushDirection::AbilityDirection;
+		}
 		switch (Effect.Type)
 		{
 		case EAbilityEffectType::Damage:
+			if (A.Traits.bChooseDashStop && Cast.Options.DashStopDistance == 2) { break; }
 			CollectTargets(S, A, Cast, Effect, TargetIds);
+			// Snapshot the condition for this effect, before applying any of its damage.
+			// Earlier effects may wound a target; this effect cannot grant its own bonus.
+			{
+			TSet<int32> WoundedTargets;
 			for (int32 UnitId : TargetIds)
 			{
-				ApplyDamageEffect(S, Cast, EffectIndex, UnitId, Effect.Amount, false, Out);
+				const FSimUnit* Target = S.FindUnit(UnitId);
+				if (Target->Health < Target->MaxHealth) { WoundedTargets.Add(UnitId); }
+			}
+			for (int32 UnitId : TargetIds)
+			{
+				const int32 Bonus = WoundedTargets.Contains(UnitId) ? A.Traits.WoundedDamageBonus : 0;
+				ApplyDamageEffect(S, Cast, EffectIndex, UnitId, Effect.Amount + Bonus, false, Out);
+			}
 			}
 			{
 				TArray<FIntPoint> Tiles;
@@ -664,7 +788,7 @@ void FAbilityRules::Simulate(FBattleSimState& S, const FResolvedAbility& A, cons
 			break;
 		case EAbilityEffectType::Push:
 			CollectTargets(S, A, Cast, Effect, TargetIds);
-			ApplyPush(S, Cast, Effect, EffectIndex, TargetIds, Out);
+			ApplyPush(S, A, Cast, Effect, EffectIndex, TargetIds, Out);
 			break;
 		case EAbilityEffectType::MoveSource:
 			ApplyMoveSource(S, Cast, Effect, EffectIndex, Out);
@@ -677,6 +801,17 @@ void FAbilityRules::Simulate(FBattleSimState& S, const FResolvedAbility& A, cons
 		ResolveDeaths(S, Cast, EffectIndex, Out);
 	}
 
+	if (A.Traits.bFollowUpOnKill && Cast.Options.bHasFollowUpTile && S.FindUnit(Cast.SourceId)->IsOnField()
+		&& Out.Events.ContainsByPredicate([&](const FAbilityEvent& E)
+		{ const FSimUnit* Killed = S.FindUnit(E.UnitId); return E.Type == EAbilityEventType::Death && Killed && Killed->Team != Source->Team; }))
+	{
+		const FIntPoint From = S.FindUnit(Cast.SourceId)->Position;
+		if (Distance(From, Cast.Options.FollowUpTile) == 1 && S.MoveUnit(Cast.SourceId, Cast.Options.FollowUpTile))
+		{
+			FAbilityEvent Event = MakeEvent(EAbilityEventType::SourceMove, Cast.SourceId, INDEX_NONE, 0, A.Effects.Num());
+			Event.From = From; Event.To = Cast.Options.FollowUpTile; Out.Events.Add(Event);
+		}
+	}
 	FScenarioRules::AfterAbility(S, Out);
 	if (bForecastIntents)
 	{

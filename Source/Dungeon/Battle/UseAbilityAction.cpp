@@ -12,15 +12,17 @@ EBattleActionResult UUseAbilityAction::CanExecute(const UBattleSubsystem& Battle
 		return EBattleActionResult::InvalidAbility;
 	}
 	const FUnitAbilityState& State = Unit->GetAbilities()[AbilityIndex];
+	if (!State.Ability.Definition) { return EBattleActionResult::InvalidAbility; }
 	if (!State.IsReady())
 	{
 		return EBattleActionResult::OnCooldown;
 	}
 
 	FAbilityCast Cast;
-	if (!FAbilityRules::MakeCast(Battle.MakeSimState(), Unit->UnitId, State.Ability, SelectedTile, Cast))
+	EAbilityCastFailure Failure;
+	if (!FAbilityRules::MakeCast(Battle.MakeSimState(), Unit->UnitId, State.Ability, SelectedTile, Cast, Options, &Failure))
 	{
-		return EBattleActionResult::InvalidTarget;
+		return Failure == EAbilityCastFailure::InvalidUseOptions ? EBattleActionResult::InvalidUseOptions : EBattleActionResult::InvalidTarget;
 	}
 	return EBattleActionResult::Success;
 }
@@ -28,7 +30,7 @@ EBattleActionResult UUseAbilityAction::CanExecute(const UBattleSubsystem& Battle
 void UUseAbilityAction::Execute(UBattleSubsystem& Battle)
 {
 	FAbilityCast Cast;
-	if (!FAbilityRules::MakeCast(Battle.MakeSimState(), Unit->UnitId, Unit->GetAbilities()[AbilityIndex].Ability, SelectedTile, Cast))
+	if (!FAbilityRules::MakeCast(Battle.MakeSimState(), Unit->UnitId, Unit->GetAbilities()[AbilityIndex].Ability, SelectedTile, Cast, Options))
 	{
 		UE_LOG(LogDungeonBattle, Error, TEXT("UUseAbilityAction::Execute: MakeCast failed after a successful CanExecute."));
 		return;

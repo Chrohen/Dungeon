@@ -1,0 +1,200 @@
+#include "UI/HeroProgressionWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
+#include "Components/ScrollBox.h"
+#include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Engine/GameInstance.h"
+#include "Expedition/ExpeditionSubsystem.h"
+#include "Progression/HeroProgressionConfig.h"
+#include "Progression/HeroProgressionRules.h"
+#include "Data/UnitDefinition.h"
+#include "Data/AbilityDefinition.h"
+#include "Abilities/AbilityParams.h"
+#include "UI/AbilityButtonWidget.h"
+
+void UProgressionButton::Choose()
+{
+	if (Panel && GetIsEnabled()) { Panel->Execute(Command, HeroId, ItemId, SlotIndex); }
+}
+void UHeroProgressionWidget::Open(APlayerController* Player, FGuid HeroId, FSimpleDelegate OnClosed)
+{
+	if (!Player) { return; }
+	auto* Panel = CreateWidget<UHeroProgressionWidget>(Player, StaticClass());
+	Panel->Closed = OnClosed; Panel->SelectedHero = HeroId; Panel->AddToViewport(100); Panel->Refresh();
+}
+void UHeroProgressionWidget::NativeOnInitialized()
+{
+	Super::NativeOnInitialized();
+	auto* Background = WidgetTree->ConstructWidget<UBorder>();
+	Background->SetBrushColor(FLinearColor(.04f,.04f,.04f,1)); Background->SetPadding(FMargin(28));
+	WidgetTree->RootWidget = Background;
+	auto* Scroll = WidgetTree->ConstructWidget<UScrollBox>(); Background->SetContent(Scroll);
+	Rows = WidgetTree->ConstructWidget<UVerticalBox>(); Scroll->AddChild(Rows);
+}
+void UHeroProgressionWidget::Label(const FString& Value)
+{
+	auto* Text = WidgetTree->ConstructWidget<UTextBlock>(); Text->SetText(FText::FromString(Value));
+	Text->SetWrapTextAt(1000); Text->SetMargin(FMargin(6));
+	auto Font = Text->GetFont(); Font.Size = 16; Text->SetFont(Font); Rows->AddChild(Text);
+}
+UProgressionButton* UHeroProgressionWidget::Choice(const FString& Value, EProgressionCommand Command, bool Enabled, const FString& Reason)
+{
+	auto* B = WidgetTree->ConstructWidget<UProgressionButton>(); B->Panel = this; B->Command = Command; B->HeroId = SelectedHero;
+	B->SetIsEnabled(Enabled && !bProcessing); B->SetToolTipText(FText::FromString(Reason));
+	auto* Text = WidgetTree->ConstructWidget<UTextBlock>(); Text->SetText(FText::FromString(Value));
+	Text->SetMargin(FMargin(6)); auto Font = Text->GetFont(); Font.Size = 16; Text->SetFont(Font);
+	B->SetContent(Text); Rows->AddChild(B); B->OnClicked.AddDynamic(B, &UProgressionButton::Choose); return B;
+}
+void UHeroProgressionWidget::Refresh()
+{
+	Rows->ClearChildren();
+	auto* E = GetGameInstance()->GetSubsystem<UExpeditionSubsystem>();
+	Choice(TEXT("Закрыть развитие"), EProgressionCommand::Close);
+	const bool Town = E->GetExpedition().Phase == EExpeditionPhase::Town;
+	TArray<FGuid> EligibleIds;
+	for (const FHeroRecord& Hero : E->GetHeroes())
+	{
+		const bool Eligible = Town || (E->GetExpedition().Phase == EExpeditionPhase::Result
+			&& !E->GetExpedition().Results.IsEmpty() && E->GetExpedition().Results.Last().IsMainRewardEligible()
+			&& E->GetExpedition().Results.Last().GetSurvivorIds().Contains(Hero.HeroId));
+		if (!Hero.bPermanentlyDead && Eligible) { EligibleIds.Add(Hero.HeroId); }
+	}
+	if (!EligibleIds.Contains(SelectedHero)) { SelectedHero = EligibleIds.IsEmpty() ? FGuid() : EligibleIds[0]; }
+	for (FGuid Id : EligibleIds) { Choice(E->FindHero(Id)->Name.ToString(), EProgressionCommand::Hero)->HeroId = Id; }
+	const FHeroRecord* H = E->FindHero(SelectedHero);
+	if (!H) { Label(TEXT("Нет героев для развития")); return; }
+	const auto* Def = H->Definition.LoadSynchronous();
+	const auto* Config = Def ? Def->Progression.Get() : nullptr;
+	Label(FString::Printf(TEXT("%s • Уровень %d • HP %d/%d • Перемещение %d • Очки %d\nВсего XP: %.2f"),
+		*H->Name.ToString(), H->Level, H->Health, H->MaxHealth, Def ? Def->MovePoints + H->MovementBonus : 0, H->UnspentPoints, H->ExperienceSixths / 6.0));
+	Label(H->Level >= 8 ? TEXT("Максимальный уровень") : FString::Printf(TEXT("Следующий уровень: %lld XP"), FHeroProgressionRules::NextLevelExperienceSixths(H->Level) / 6));
+	if (!Error.IsEmpty()) { Label(Error); }
+	if (!Config) { Label(TEXT("Каталог развития недоступен")); return; }
+	Choice(TEXT("Приобретения"), EProgressionCommand::Acquisitions);
+	Choice(TEXT("Специализация"), EProgressionCommand::Specialization);
+	Choice(TEXT("Оснащение"), EProgressionCommand::Loadout);
+	FHeroRespecPreview Preview; FString RespecReason;
+	const bool CanPreview = E->PreviewRespec(H->HeroId, Preview, RespecReason);
+	Choice(TEXT("Предпросмотр полного сброса"), EProgressionCommand::Preview, CanPreview && !bPreview, RespecReason);
+	if (!Town) { Label(TEXT("Сброс доступен только в городе")); }
+	const auto* Spec = Config->FindAcquisition(H->SpecializationId);
+	Label(TEXT("Специализация: ") + (Spec ? Spec->DisplayName.ToString() : TEXT("не выбрана")));
+	int32 HealthBuys = 0, MoveBuys = 0;
+	for (FName Id : H->AcquisitionIds)
+	{
+		const auto* A = Config->FindAcquisition(Id);
+		if (A && A->Kind == EHeroAcquisitionKind::Health) { ++HealthBuys; }
+		if (A && A->Kind == EHeroAcquisitionKind::Movement) { ++MoveBuys; }
+	}
+	Label(FString::Printf(TEXT("Осталось покупок: здоровье %d/2; перемещение %d/1"), 2-HealthBuys, 1-MoveBuys));
+	TArray<FName> Directions;
+	for (const auto& A : Config->Acquisitions) { Directions.AddUnique(A.DirectionId); }
+	if (Page < 2)
+	for (FName Direction : Directions)
+	{
+		const auto* DirectionStep = Config->FindStep(Direction, 4);
+		FString DirectionName = DirectionStep ? DirectionStep->DisplayName.ToString() : FString();
+		int32 Colon;
+		if (DirectionName.FindLastChar(TEXT(':'), Colon)) { DirectionName = DirectionName.Left(Colon); }
+		Label(Direction.IsNone() ? TEXT("Характеристики") : TEXT("Направление: ") + DirectionName);
+		for (const auto& A : Config->Acquisitions)
+		{
+			if (A.DirectionId != Direction || (A.Kind == EHeroAcquisitionKind::Specialization) != (Page == 1)) { continue; }
+			FHeroRecord Trial = *H; FString Reason;
+			const bool CanBuy = FHeroProgressionRules::Purchase(Trial, A.AcquisitionId, Reason);
+			const bool Owned = H->AcquisitionIds.Contains(A.AcquisitionId);
+			const auto* Previous = A.Step > 1 ? Config->FindStep(Direction, A.Step-1) : nullptr;
+			Label(FString::Printf(TEXT("%s%s • Цена: 1 очко%s%s"), *A.DisplayName.ToString(), Owned ? TEXT(" [приобретено]") : TEXT(""),
+				Previous ? TEXT(" • Требуется: ") : TEXT(""), Previous ? *Previous->DisplayName.ToString() : TEXT("")));
+			for (const auto& Change : A.Upgrade.Changes)
+			{
+				const TCHAR* Param = TEXT("");
+				switch (Change.Key.Param)
+				{
+				case EAbilityParam::Cooldown: Param = TEXT("Перезарядка"); break;
+				case EAbilityParam::MinRange: Param = TEXT("Минимальная дальность"); break;
+				case EAbilityParam::MaxRange: Param = TEXT("Дальность"); break;
+				case EAbilityParam::AreaSize: Param = TEXT("Размер области"); break;
+				case EAbilityParam::EffectAmount: Param = TEXT("Сила эффекта"); break;
+				case EAbilityParam::PushDistance: Param = TEXT("Дистанция смещения"); break;
+				case EAbilityParam::StatusDuration: Param = TEXT("Длительность эффекта"); break;
+				}
+				Label(FString::Printf(TEXT("%s: %+d"), Param, Change.Value));
+			}
+			const auto& Traits = A.Upgrade.Traits;
+			if (Traits.bChoosePushDistance) { Label(TEXT("Выбор смещения на 1 или 2 клетки")); }
+			if (Traits.bChoosePushDirection) { Label(TEXT("Выбор толчка или притягивания")); }
+			if (Traits.bChooseDamageOrPush) { Label(TEXT("Выбор урона или толчка")); }
+			if (Traits.bChooseAreaSubset) { Label(TEXT("Выбор отдельных клеток области")); }
+			if (Traits.bChooseDashStop) { Label(TEXT("Выбор остановки до цели")); }
+			if (Traits.bFollowUpOnKill) { Label(TEXT("Отход на соседнюю клетку после убийства")); }
+			if (Traits.bSafeAllyPull) { Label(TEXT("Притягивание союзников без урона столкновения")); }
+			if (Traits.WoundedDamageBonus) { Label(FString::Printf(TEXT("Урон по раненым: %+d"), Traits.WoundedDamageBonus)); }
+			if (Traits.CollisionDamageBonus) { Label(FString::Printf(TEXT("Урон столкновения: %+d"), Traits.CollisionDamageBonus)); }
+			Choice(A.Kind == EHeroAcquisitionKind::Specialization ? TEXT("Выбрать специализацию") : TEXT("Приобрести"),
+				EProgressionCommand::Purchase, CanBuy && !bPreview, Reason)->ItemId = A.AcquisitionId;
+		}
+	}
+	if (Page == 2)
+	{
+		Label(TEXT("Оснащение • порядок слотов определяет порядок кнопок в бою"));
+		for (int32 SlotIndex = 0; SlotIndex < 2; ++SlotIndex)
+		{
+			if (SlotIndex >= H->OpenAbilitySlots) { Label(TEXT("[2] Заблокирован — откроется на уровне 3")); continue; }
+			FName Current = H->AbilitySlots.IsValidIndex(SlotIndex) ? H->AbilitySlots[SlotIndex] : NAME_None;
+			const auto* Entry = Config->FindAbility(Current);
+			Label(FString::Printf(TEXT("[%d] %s"), SlotIndex+1, Entry && Entry->Ability.Ability ? *Entry->Ability.Ability->DisplayName.ToString() : TEXT("Пустой слот")));
+			auto* Empty = Choice(TEXT("Снять способность"), EProgressionCommand::Equip, !bPreview); Empty->SlotIndex = SlotIndex;
+			for (const auto& Learned : H->LearnedAbilities)
+			{
+				const auto* A = Config->FindAbility(Learned.AbilityId); if (!A || !A->Ability.Ability) { continue; }
+				TArray<FName> Slots = H->AbilitySlots; Slots.SetNum(H->OpenAbilitySlots); Slots[SlotIndex] = Learned.AbilityId;
+				FHeroRecord Trial = *H; FString Reason;
+				const bool Valid = FHeroProgressionRules::SetLoadout(Trial, Slots, Reason);
+				auto* B = Choice(A->Ability.Ability->DisplayName.ToString(), EProgressionCommand::Equip, Valid && !bPreview, Reason);
+				B->SlotIndex = SlotIndex; B->ItemId = Learned.AbilityId;
+				FResolvedAbility Resolved;
+				if (FAbilityParams::ResolveLearned(*Config, Learned, Resolved, Reason)) { B->SetToolTipText(UAbilityButtonWidget::MakeTooltipText(Resolved)); }
+			}
+		}
+		Choice(TEXT("Поменять слоты местами"), EProgressionCommand::Swap, H->OpenAbilitySlots == 2 && !bPreview);
+	}
+
+	if (bPreview && CanPreview)
+	{
+		Label(FString::Printf(TEXT("Полный сброс: %lld золота (в городе %lld). Вернётся %d очков; свободных станет %d.\nУлучшения и специализация будут сняты; останется стартовая способность. Порядок слотов сохраняется."), Preview.Price, E->GetTownGold(), Preview.ReturnedPoints, Preview.ResultingUnspentPoints));
+		Choice(TEXT("Подтвердить сброс"), EProgressionCommand::Confirm, E->GetTownGold() >= Preview.Price, TEXT("Требуется достаточно золота"));
+		Choice(TEXT("Отмена сброса"), EProgressionCommand::Cancel);
+	}
+}
+void UHeroProgressionWidget::Execute(EProgressionCommand Command, FGuid Id, FName Item, int32 SlotIndex)
+{
+	if (bProcessing) { return; }
+	if (Command == EProgressionCommand::Close) { RemoveFromParent(); Closed.ExecuteIfBound(); return; }
+	if (Command == EProgressionCommand::Hero) { SelectedHero = Id; bPreview = false; Page = 0; Error.Reset(); Refresh(); return; }
+	auto* E = GetGameInstance()->GetSubsystem<UExpeditionSubsystem>();
+	{
+		TGuardValue<bool> Guard(bProcessing, true);
+		Error.Reset();
+		if (Command == EProgressionCommand::Purchase) { E->PurchaseUpgrade(Id, Item, Error); }
+		else if (Command == EProgressionCommand::Equip || Command == EProgressionCommand::Swap)
+		{
+			if (const FHeroRecord* H = E->FindHero(Id))
+			{
+				auto Slots = H->AbilitySlots; Slots.SetNum(H->OpenAbilitySlots);
+				if (Command == EProgressionCommand::Swap && Slots.Num() == 2) { Slots.Swap(0,1); }
+				else if (Command == EProgressionCommand::Equip && Slots.IsValidIndex(SlotIndex)) { Slots[SlotIndex] = Item; }
+				else { return; }
+				E->SetLoadout(Id, Slots, Error);
+			}
+		}
+		else if (Command == EProgressionCommand::Preview) { bPreview = true; Page = 3; }
+		else if (Command == EProgressionCommand::Confirm && bPreview) { E->RespecHero(Id, Error); bPreview = false; Page = 0; }
+		else if (Command == EProgressionCommand::Cancel) { bPreview = false; Page = 0; }
+		else if (Command == EProgressionCommand::Acquisitions) { bPreview = false; Page = 0; }
+		else if (Command == EProgressionCommand::Specialization) { bPreview = false; Page = 1; }
+		else if (Command == EProgressionCommand::Loadout) { bPreview = false; Page = 2; }
+	}
+	Refresh();
+}

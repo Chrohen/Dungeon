@@ -4,6 +4,7 @@
 #include "Blueprint/UserWidget.h"
 #include "Battle/BattleTypes.h"
 #include "Input/InputTypes.h"
+#include "Components/Button.h"
 #include "BattleActionPanelWidget.generated.h"
 
 class UBattleSelectionComponent;
@@ -15,11 +16,25 @@ class UVerticalBox;
 class AHeroUnit;
 class ADungeonUnit;
 
+class UBattleActionPanelWidget;
+UCLASS()
+class UAbilityTileChoiceButton : public UButton
+{
+ GENERATED_BODY()
+public:
+ UPROPERTY() TObjectPtr<UBattleActionPanelWidget> Panel;
+ FIntPoint Tile;
+ bool bFollowUp = false;
+ UFUNCTION() void Choose();
+};
+
 // Native controls also work with the existing HUD Blueprint.
 UCLASS()
 class DUNGEON_API UBattleActionPanelWidget : public UUserWidget
 {
 	GENERATED_BODY()
+public:
+	void ChooseTile(FIntPoint Tile, bool bFollowUp);
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
@@ -33,6 +48,20 @@ private:
 	UFUNCTION() void Cancel();
 	UFUNCTION() void UnitChanged(ADungeonUnit* Unit);
 	UFUNCTION() void PhaseChanged(EBattlePhase OldPhase, EBattlePhase NewPhase);
+	UFUNCTION() void ToggleAbilityMode();
+	UFUNCTION() void TogglePushDistance();
+	UFUNCTION() void ToggleDashStop();
+	UFUNCTION() void ConfirmAbility();
+	UFUNCTION() void ClearFollowUp();
+	UPROPERTY() TObjectPtr<UButton> DashStopButton;
+	UPROPERTY() TObjectPtr<UButton> ConfirmAbilityButton;
+	UPROPERTY() TObjectPtr<UButton> ClearFollowUpButton;
+	UPROPERTY() TObjectPtr<UVerticalBox> TileChoices;
+
+	UPROPERTY(Transient) TObjectPtr<UButton> AbilityModeButton;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> AbilityModeText;
+	UPROPERTY(Transient) TObjectPtr<UButton> PushDistanceButton;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> PushDistanceText;
 	UPROPERTY(Transient) TObjectPtr<UButton> InteractButton;
 	UPROPERTY(Transient) TObjectPtr<UButton> EvacuateButton;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> ConfirmationBox;

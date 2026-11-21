@@ -35,7 +35,7 @@ void UBattleSubsystem::FreezeFloorResult()
 			UE_LOG(LogDungeonBattle, Error, TEXT("CommitFloorResult: %s"), *Error);
 			return;
 		}
-		for (AHeroUnit* Hero : GetHeroes()) { Hero->ApplyRecord(*Expedition->FindHero(Hero->HeroId)); }
+		for (AHeroUnit* Hero : GetHeroes()) { Hero->ApplyRecord(*Expedition->FindHero(Hero->HeroId), false); }
 	}
 	FloorResult = MoveTemp(Frozen);
 	FloorPhase = EFloorPhase::Result;
@@ -116,6 +116,8 @@ FFloorResult UBattleSubsystem::MakeSavedFloorResult(const UDungeonSaveGame& Save
 			const FFloorHeroResult* SavedHero = Save.FloorResult.Heroes.FindByPredicate([&](const FFloorHeroResult& H) { return H.HeroId == Hero.HeroId; });
 			if (SavedHero != nullptr)
 			{
+				// Result facts precede purchases between floors and town healing.
+				Hero.Health = SavedHero->Health; Hero.MaxHealth = SavedHero->MaxHealth;
 				Hero.AllocatedExperienceSixths = SavedHero->AllocatedExperienceSixths;
 				Hero.GainedExperienceSixths = SavedHero->GainedExperienceSixths;
 				Hero.PreviousExperienceSixths = SavedHero->PreviousExperienceSixths;

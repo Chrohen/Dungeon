@@ -1,4 +1,5 @@
 #include "Input/BattleSelectionComponent.h"
+#include "Abilities/AbilityRules.h"
 #include "Battle/BattleSubsystem.h"
 #include "Battle/MoveAction.h"
 #include "Battle/UseAbilityAction.h"
@@ -167,10 +168,20 @@ void UBattleSelectionComponent::HandleConfirm(const FCursorTarget& Target)
 	{
 		return;
 	}
+	if (!IsAbilityAvailable(SelectedAbility)) { return; }
+	const auto& Traits = SelectedHero->GetAbilities()[SelectedAbility].Ability.Traits;
+	if (!bAbilityTargetLocked && (Traits.bChooseAreaSubset || Traits.bFollowUpOnKill || Traits.bChooseDashStop
+		|| Traits.bChooseDamageOrPush || Traits.bChoosePushDirection || Traits.bChoosePushDistance))
+	{
+		AbilityTarget = Target.Tile; bAbilityTargetLocked = true;
+		RefreshHover(); OnSelectionChanged.Broadcast(State, SelectedHero.Get(), SelectedAbility); return;
+	}
+	if (bAbilityTargetLocked && Target.Tile != AbilityTarget) { return; }
 	UUseAbilityAction* Action = NewObject<UUseAbilityAction>(GetTransientPackage());
 	Action->Unit = SelectedHero.Get();
 	Action->AbilityIndex = SelectedAbility;
 	Action->SelectedTile = Target.Tile;
+	Action->Options = SelectedUseOptions;
 
 	const EBattleActionResult Result = Battle->TryExecute(Action);
 
@@ -240,8 +251,8 @@ void UBattleSelectionComponent::HandleHover(const FCursorTarget& Target)
 	{
 		AHeroUnit* Hero = SelectedHero.Get();
 		FAbilityOutcome Outcome;
-		if (Hero != nullptr && Target.bOnGrid && CachedTargetable.Contains(Target.Tile)
-			&& Battle->PreviewAbility(Hero, SelectedAbility, Target.Tile, Outcome))
+		if (Hero != nullptr && (bAbilityTargetLocked || Target.bOnGrid) && CachedTargetable.Contains(bAbilityTargetLocked ? AbilityTarget : Target.Tile)
+			&& Battle->PreviewAbility(Hero, SelectedAbility, bAbilityTargetLocked ? AbilityTarget : Target.Tile, Outcome, SelectedUseOptions))
 		{
 			const bool bProjectile = Hero->GetAbilities().IsValidIndex(SelectedAbility)
 				&& Hero->GetAbilities()[SelectedAbility].Ability.Targeting.Trajectory == ETrajectory::Projectile;
@@ -377,6 +388,8 @@ void UBattleSelectionComponent::EnterAiming(int32 Index)
 
 	State = ESelectionState::Aiming;
 	SelectedAbility = Index;
+	SelectedUseOptions = {};
+	bAbilityTargetLocked = false;
 	CachedReachable = FReachableArea();
 	CachedTargetable = MoveTemp(Targetable);
 
@@ -401,6 +414,35 @@ void UBattleSelectionComponent::ExitAiming()
 	RefreshHover();
 }
 
+bool UBattleSelectionComponent::SetAbilityUseOptions(const FAbilityUseOptions& Options)
+{
+	UBattleSubsystem* Battle = GetBattle();
+	if (State != ESelectionState::Aiming || !Battle || !IsAbilityAvailable(SelectedAbility)) { return false; }
+	TArray<FIntPoint> Targetable;
+	if (!Battle->GetSelectableTiles(SelectedHero.Get(), SelectedAbility, Targetable, Options) || Targetable.IsEmpty()) { return false; }
+	if (bAbilityTargetLocked && !Targetable.Contains(AbilityTarget)) { return false; }
+	SelectedUseOptions = Options;
+	CachedTargetable = MoveTemp(Targetable);
+	if (UGridHighlightComponent* Highlight = GetHighlight()) { Highlight->SetLayerTiles(EGridHighlightLayer::Targetable, CachedTargetable); }
+	RefreshHover();
+	OnSelectionChanged.Broadcast(State, SelectedHero.Get(), SelectedAbility);
+	return true;
+}
+
+bool UBattleSelectionComponent::CanSetAbilityUseOptions(const FAbilityUseOptions& Options) const
+{
+	const auto* Battle = GetBattle();
+	if (State != ESelectionState::Aiming || !Battle || !IsAbilityAvailable(SelectedAbility)) { return false; }
+	TArray<FIntPoint> Tiles;
+	return Battle->GetSelectableTiles(SelectedHero.Get(), SelectedAbility, Tiles, Options) && !Tiles.IsEmpty()
+		&& (!bAbilityTargetLocked || Tiles.Contains(AbilityTarget));
+}
+
+bool UBattleSelectionComponent::CanConfirmAbilityTarget() const
+{
+	return bAbilityTargetLocked && CanSetAbilityUseOptions(SelectedUseOptions);
+}
+
 void UBattleSelectionComponent::LeaveActionMode()
 {
 	FNotifyScope Scope(*this);
@@ -419,6 +461,8 @@ void UBattleSelectionComponent::LeaveActionMode()
 	CachedTargetable.Reset();
 	PendingEvacuation = FEvacuationConfirmation();
 	SelectedAbility = INDEX_NONE;
+	SelectedUseOptions = {};
+	bAbilityTargetLocked = false;
 	State = ESelectionState::HeroSelected;
 }
 
@@ -579,7 +623,7 @@ bool UBattleSelectionComponent::IsAbilityAvailable(int32 Index) const
 		return false;
 	}
 	const TArray<FUnitAbilityState>& Abilities = Hero->GetAbilities();
-	return Abilities.IsValidIndex(Index) && Hero->CanAct() && Abilities[Index].IsReady();
+	return Abilities.IsValidIndex(Index) && Abilities[Index].Ability.Definition && Hero->CanAct() && Abilities[Index].IsReady();
 }
 
 bool UBattleSelectionComponent::IsActionMode() const
@@ -682,4 +726,71 @@ void UBattleSelectionComponent::NotifyIfChanged()
 	NotifiedHero = SelectedHero;
 	NotifiedAbility = SelectedAbility;
 	OnSelectionChanged.Broadcast(State, SelectedHero.Get(), SelectedAbility);
+}
+
+namespace
+{
+ FIntPoint ChoiceOffset(const FAbilityCast& Cast, FIntPoint Tile)
+ {
+  const auto Inverse = Cast.Direction == EGridDirection::Up ? EGridDirection::Down :
+   Cast.Direction == EGridDirection::Down ? EGridDirection::Up : Cast.Direction;
+  return FAbilityRules::RotateOffset(Tile - Cast.TargetPoint, Inverse);
+ }
+}
+TArray<FIntPoint> UBattleSelectionComponent::GetAbilityChoiceTiles(bool bFollowUp) const
+{
+ TArray<FIntPoint> Tiles;
+ const auto* B = GetBattle(); const auto* Hero = SelectedHero.Get();
+ if (!bAbilityTargetLocked || State != ESelectionState::Aiming || !B || !Hero || !IsAbilityAvailable(SelectedAbility)) { return Tiles; }
+ const auto& A = Hero->GetAbilities()[SelectedAbility].Ability;
+ const auto Sim = B->MakeSimState();
+ FAbilityCast Cast;
+ if (!bFollowUp)
+ {
+  if (!A.Traits.bChooseAreaSubset) { return Tiles; }
+  auto Options = SelectedUseOptions; Options.bSelectAreaSubset = false; Options.SelectedAreaOffsets.Reset();
+  Options.bHasFollowUpTile = false; Options.FollowUpTile = FIntPoint::ZeroValue;
+  if (FAbilityRules::MakeCast(Sim, Hero->UnitId, A, AbilityTarget, Cast, Options)) { Tiles = Cast.Area.GetAllTiles(); }
+ }
+ else if (A.Traits.bFollowUpOnKill)
+ {
+  for (int32 Y = 0; Y < Sim.Grid.Height; ++Y) for (int32 X = 0; X < Sim.Grid.Width; ++X)
+  {
+   auto Options = SelectedUseOptions; Options.bHasFollowUpTile = true; Options.FollowUpTile = FIntPoint(X,Y);
+   if (FAbilityRules::MakeCast(Sim, Hero->UnitId, A, AbilityTarget, Cast, Options)) { Tiles.Add(Options.FollowUpTile); }
+  }
+ }
+ return Tiles;
+}
+bool UBattleSelectionComponent::ChooseAbilityTile(FIntPoint Tile, bool bFollowUp)
+{
+ if (!GetAbilityChoiceTiles(bFollowUp).Contains(Tile)) { return false; }
+ auto Options = SelectedUseOptions;
+ if (bFollowUp) { Options.bHasFollowUpTile = true; Options.FollowUpTile = Tile; }
+ else
+ {
+  const auto* Hero = SelectedHero.Get(); const auto* B = GetBattle();
+  const auto& A = Hero->GetAbilities()[SelectedAbility].Ability;
+  auto Base = Options; Base.bSelectAreaSubset = false; Base.SelectedAreaOffsets.Reset();
+  Base.bHasFollowUpTile = false; Base.FollowUpTile = FIntPoint::ZeroValue;
+  FAbilityCast Cast;
+  if (!FAbilityRules::MakeCast(B->MakeSimState(), Hero->UnitId, A, AbilityTarget, Cast, Base)) { return false; }
+  if (!Options.bSelectAreaSubset)
+  {
+   Options.bSelectAreaSubset = true;
+   for (FIntPoint AreaTile : Cast.Area.GetAllTiles()) { Options.SelectedAreaOffsets.Add(ChoiceOffset(Cast, AreaTile)); }
+  }
+  const FIntPoint Offset = ChoiceOffset(Cast, Tile);
+  if (Options.SelectedAreaOffsets.Contains(Offset)) { Options.SelectedAreaOffsets.Remove(Offset); }
+  else { Options.SelectedAreaOffsets.Add(Offset); }
+  // Changing affected cells can invalidate the conditional follow-up; choose it again after preview.
+  Options.bHasFollowUpTile = false; Options.FollowUpTile = FIntPoint::ZeroValue;
+ }
+ return SetAbilityUseOptions(Options);
+}
+void UBattleSelectionComponent::ConfirmAbilityTarget()
+{
+ if (!bAbilityTargetLocked || State != ESelectionState::Aiming) { return; }
+ FCursorTarget Target; Target.bOnGrid = true; Target.Tile = AbilityTarget;
+ HandleConfirm(Target);
 }

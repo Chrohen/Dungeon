@@ -47,6 +47,17 @@ public:
 	// (TD, решение 10): фаза PlayerTurn, герой выбран и жив, индекс в пределах списка, CanAct(), IsReady().
 	// В Aiming та же способность - ExitAiming, другая доступная - смена способности
 	void SelectAbility(int32 Index);
+	// Aiming UI supplies the same choices to targeting, preview and the confirmed action.
+	UFUNCTION(BlueprintCallable, Category = "Battle")
+	bool SetAbilityUseOptions(const FAbilityUseOptions& Options);
+	bool CanSetAbilityUseOptions(const FAbilityUseOptions& Options) const;
+	bool CanConfirmAbilityTarget() const;
+	bool HasAbilityTarget() const { return bAbilityTargetLocked; }
+	FIntPoint GetAbilityTarget() const { return AbilityTarget; }
+	TArray<FIntPoint> GetAbilityChoiceTiles(bool bFollowUp) const;
+	bool ChooseAbilityTile(FIntPoint Tile, bool bFollowUp);
+	void ConfirmAbilityTarget();
+	const FAbilityUseOptions& GetAbilityUseOptions() const { return SelectedUseOptions; }
 	UFUNCTION(BlueprintCallable, Category = "Battle")
 	void BeginInteraction();
 	UFUNCTION(BlueprintCallable, Category = "Battle")
@@ -151,6 +162,10 @@ private:
 	// Индекс способности в прицеливании или INDEX_NONE
 	UPROPERTY(Transient)
 	int32 SelectedAbility = INDEX_NONE;
+	UPROPERTY(Transient)
+	FAbilityUseOptions SelectedUseOptions;
+	bool bAbilityTargetLocked = false;
+	FIntPoint AbilityTarget = FIntPoint::ZeroValue;
 
 	// Доступные клетки для подсветки
 	UPROPERTY(Transient)

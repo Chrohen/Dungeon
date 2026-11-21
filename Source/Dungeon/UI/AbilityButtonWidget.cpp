@@ -27,7 +27,7 @@ namespace
 EAbilityButtonState UAbilityButtonWidget::GetButtonState(const AHeroUnit& Hero, int32 Index, int32 SelectedIndex, bool bIsPlayerTurn)
 {
 	const TArray<FUnitAbilityState>& Abilities = Hero.GetAbilities();
-	if (!Abilities.IsValidIndex(Index))
+	if (!Abilities.IsValidIndex(Index) || !Abilities[Index].Ability.Definition)
 	{
 		return EAbilityButtonState::Unavailable;
 	}

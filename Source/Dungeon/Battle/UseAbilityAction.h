@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Battle/BattleAction.h"
+#include "Abilities/AbilityTypes.h"
 #include "UseAbilityAction.generated.h"
 
 class ADungeonUnit;
@@ -24,6 +25,8 @@ public:
 	// Клетка, выбранная игроком
 	UPROPERTY()
 	FIntPoint SelectedTile = FIntPoint::ZeroValue;
+	UPROPERTY()
+	FAbilityUseOptions Options;
 
 	// Условия проверяются по порядку, возвращается первая ошибка:
 	// InvalidPhase (нет боя или не PlayerTurn), InvalidUnit (нет юнита или он погиб), NotPlayerUnit (не герой),

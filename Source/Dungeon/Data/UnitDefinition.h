@@ -7,6 +7,7 @@
 
 class ADungeonUnit;
 class UTexture2D;
+class UHeroProgressionConfig;
 
 // Описание типа юнита
 UCLASS(BlueprintType)
@@ -41,6 +42,10 @@ public:
 	// Способности: ссылка, переопределённые параметры, уровень способности
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TArray<FUnitAbilityEntry> Abilities;
+
+	// Null retains the legacy combat profile. Target progression uses this class catalog.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TObjectPtr<UHeroProgressionConfig> Progression;
 
 	bool ValidateConfiguration(TArray<FString>& Errors) const;
 

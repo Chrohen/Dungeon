@@ -39,6 +39,8 @@ bool UExpeditionSubsystem::StartNewGame(const UBattlefieldConfig& InitialParty, 
 		FHeroRecord& Hero = NewState.Heroes.AddDefaulted_GetRef();
 		Hero.HeroId = FGuid::NewGuid(); Hero.Name = Placement.Name.IsEmpty() ? Def->DisplayName : Placement.Name;
 		Hero.Definition = Placement.Hero.Get(); Hero.Health = Hero.MaxHealth = Def->MaxHealth;
+		FHeroProgressionRules::Initialize(Hero);
+		if (!FHeroProgressionRules::IsValid(Hero)) { return Reject(Error, TEXT("Invalid initial hero progression catalog.")); }
 		NewState.HireCatalog.AddUnique(Hero.Definition);
 		if (NewState.SelectedHeroIds.Num() < 3) { NewState.SelectedHeroIds.Add(Hero.HeroId); }
 	}
@@ -74,7 +76,8 @@ bool UExpeditionSubsystem::StartFloor(UBattleSubsystem& Battle, UFloorDefinition
 	Error.Reset();
 	if (State.Expedition.Phase != EExpeditionPhase::Preparing)
 	{ return Reject(Error, TEXT("The expedition is not preparing a floor.")); }
-	return Battle.StartFloor(Floor, Grid, Error, this);
+	if (!Battle.StartFloor(Floor, Grid, Error, this)) { return false; }
+	ActiveBattle = &Battle; return true;
 }
 
 bool UExpeditionSubsystem::CommitFloorResult(FFloorResult& Result, FString& Error)
@@ -218,7 +221,7 @@ bool UExpeditionSubsystem::ValidateState(const FExpeditionSaveState& Saved, FStr
 	{
 		const UUnitDefinition* Def = Hero.Definition.LoadSynchronous();
 		if (!FHeroProgressionRules::IsValid(Hero) || Ids.Contains(Hero.HeroId) || !IsValid(Def)
-			|| !Def->UnitClass || !Def->UnitClass->IsChildOf(AHeroUnit::StaticClass()) || Hero.MaxHealth != Def->MaxHealth)
+			|| !Def->UnitClass || !Def->UnitClass->IsChildOf(AHeroUnit::StaticClass()))
 		{ return Reject(Error, TEXT("Invalid persistent hero identity, health or progression.")); }
 		Ids.Add(Hero.HeroId); if (!Hero.bPermanentlyDead) { ++Living; }
 	}
@@ -281,7 +284,7 @@ bool UExpeditionSubsystem::ValidateState(const FExpeditionSaveState& Saved, FStr
 			if (Hero.PreviousExperienceSixths < 0 || Hero.PreviousExperienceSixths > FHeroProgressionRules::MaxExperienceSixths
 				|| Hero.AllocatedExperienceSixths != Share || Hero.TotalExperienceSixths != Total
 				|| Hero.GainedExperienceSixths != Total - Hero.PreviousExperienceSixths
-				|| Hero.Level != FHeroProgressionRules::LevelForExperience(Total) || Hero.UnspentPoints != Hero.Level - 1
+				|| Hero.Level != FHeroProgressionRules::LevelForExperience(Total) || Hero.UnspentPoints < 0 || Hero.UnspentPoints > Hero.Level - 1
 				|| Hero.OpenAbilitySlots != (Hero.Level >= 3 ? 2 : 1)
 				|| (LastExperience.Contains(Hero.HeroId) && LastExperience[Hero.HeroId] != Hero.PreviousExperienceSixths))
 			{ return Reject(Error, TEXT("Invalid XP allocation or progression in a committed result.")); }
