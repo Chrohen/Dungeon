@@ -7,16 +7,22 @@
 #include "Data/BattlefieldConfig.h"
 #include "Data/FloorDefinition.h"
 #include "Data/ScenarioDefinition.h"
+#include "Data/ExpeditionDefinition.h"
+#include "Expedition/ExpeditionSubsystem.h"
+#include "Engine/GameInstance.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "HighResScreenshot.h"
 #include "Input/BattleSelectionComponent.h"
 #include "Misc/Paths.h"
+#include "Misc/App.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
+#include "UI/ExpeditionFlowWidget.h"
 #include "ShaderCompiler.h"
 #include "Units/HeroUnit.h"
 
-// Opt-in rendered smoke check: run in L_Battle -game -DungeonNoSave.
+// Opt-in rendered smoke check: run in L_ScenarioPrototype -game -DungeonNoSave.
 class FBattleVisualCapture : public IAutomationLatentCommand
 {
 public:
@@ -33,6 +39,27 @@ public:
 		if (World == nullptr) { Test->AddError(TEXT("No game viewport")); return true; }
 		UBattleSubsystem* Battle = World->GetSubsystem<UBattleSubsystem>();
 		ABattlePlayerController* PC = Cast<ABattlePlayerController>(World->GetFirstPlayerController());
+		UExpeditionSubsystem* Expedition = World->GetGameInstance()->GetSubsystem<UExpeditionSubsystem>();
+		if (!bHaveInitial)
+		{
+			Initial = Expedition->CaptureState();
+			if (!Test->TestEqual(TEXT("fresh scenario starts in town"), Initial.Expedition.Phase, EExpeditionPhase::Town)) { return true; }
+			bHaveInitial = true;
+		}
+		// Scenario entry now starts in town, then pauses in Preparation. Exercise
+		// both explicit departures before expecting the first player turn.
+		if (Stage == 0 && Battle && PC && !Battle->IsPlayerTurn())
+		{
+			TArray<UUserWidget*> Flows;
+			UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, Flows, UExpeditionFlowWidget::StaticClass());
+			if (!Flows.IsEmpty())
+			{
+				CastChecked<UExpeditionFlowWidget>(Flows[0])->HandleAction(EExpeditionUIAction::Depart);
+				LastStep = FPlatformTime::Seconds();
+				if (++Waits > 30) { Test->AddError(TEXT("Town/preparation did not reach PlayerTurn")); return true; }
+				return false;
+			}
+		}
 		if (Battle == nullptr || PC == nullptr || (Stage < 3 && !Battle->IsPlayerTurn()))
 		{
 			if (++Waits > 300) { Test->AddError(TEXT("PlayerTurn did not start")); return true; }
@@ -42,7 +69,7 @@ public:
 		if (Stage == 0)
 		{
 			PC->SetActorTickEnabled(false);
-			Test->TestEqual(TEXT("scenario loaded"), Battle->GetObjects().Num(), 4);
+			Test->TestEqual(TEXT("scenario loaded with optional cache"), Battle->GetObjects().Num(), Battle->GetCacheState().bExists ? 4 : 3);
 			Capture(TEXT("01-scenario"));
 		}
 		else if (Stage == 1)
@@ -83,7 +110,13 @@ public:
 			Fixture->Objects.Reset(); FObjectiveObjectDefinition Source; Source.ObjectId = 2;
 			Source.Type = EObjectiveObjectType::Source; Source.Position = FIntPoint(4, 4); Source.MaxHealth = 6; Fixture->Objects.Add(Source);
 			Fixture->Waves.Reset(); Fixture->CacheConfig.Chance = 0.f;
-			FString Error; if (!Battle->StartFloor(Fixture, Battle->GetGrid(), Error)) { Test->AddError(Error); return true; }
+			Fixture->bRequirePreparationConfirmation = false;
+			// Each result is an isolated visual fixture, started through the same
+			// expedition owner as the real map. Never bypass its floor guard.
+			FString Error;
+			if (!Expedition->RestoreState(Initial, Error)
+				|| !Expedition->StartExpedition({Initial.Heroes[0].HeroId}, *GetDefault<UExpeditionDefinition>(), Error)
+				|| !Expedition->StartFloor(*Battle, Fixture, Battle->GetGrid(), Error)) { Test->AddError(Error); return true; }
 			AHeroUnit* Hero = Battle->GetHeroes()[0];
 			if (Stage == 5)
 			{
@@ -113,12 +146,14 @@ private:
 	int32 Stage = 0, Waits = 0;
 	double LastStep = FPlatformTime::Seconds();
 	FString PendingCapture;
+	FExpeditionSaveState Initial;
+	bool bHaveInitial = false;
 };
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBattleVisualSmoke, "Dungeon.UI.VisualSmoke", EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
 bool FBattleVisualSmoke::RunTest(const FString& Parameters)
 {
-	if (GEngine->GameViewport == nullptr) { AddInfo(TEXT("Rendered check requires L_Battle -game; skipped without a viewport.")); return true; }
+	if (!GEngine->GameViewport || !FApp::CanEverRender()) { AddError(TEXT("Rendered check requires L_ScenarioPrototype -game and a rendering viewport.")); return false; }
 	ADD_LATENT_AUTOMATION_COMMAND(FBattleVisualCapture(this));
 	return true;
 }

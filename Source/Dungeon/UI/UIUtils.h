@@ -11,6 +11,9 @@ class UUserWidget;
 // Общие функции виджетов боя
 namespace DungeonUI
 {
+	inline constexpr int32 ExpeditionFlowZOrder = 1000;
+	inline constexpr int32 HeroProgressionZOrder = ExpeditionFlowZOrder + 100;
+
 	// Подсистема боя мира виджета или nullptr
 	UBattleSubsystem* GetBattle(const UUserWidget& Widget);
 

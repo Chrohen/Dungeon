@@ -13,6 +13,7 @@
 #include "Save/DungeonSaveStorage.h"
 #include "Tests/AbilityTestHelpers.h"
 #include "Tests/BattleTestHelpers.h"
+#include "Tests/SaveTestHelpers.h"
 #include "Units/HeroUnit.h"
 #include "Units/MonsterUnit.h"
 #include "UObject/Class.h"
@@ -75,6 +76,7 @@ BEGIN_DEFINE_SPEC(FBattleSaveSpec, "Dungeon.Battle.Save",
 
 	void Compare(const UDungeonSaveGame& Expected, const UDungeonSaveGame& Actual)
 	{
+		SaveTest::Compare(*this, Expected, Actual);
 		TestEqual(TEXT("phase"), Actual.Phase, Expected.Phase);
 		TestEqual(TEXT("result"), Actual.Result, Expected.Result);
 		TestEqual(TEXT("turn"), Actual.TurnNumber, Expected.TurnNumber);

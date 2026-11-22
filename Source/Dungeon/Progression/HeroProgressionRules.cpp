@@ -8,7 +8,7 @@ namespace { constexpr int32 Thresholds[] = {0, 4, 9, 14, 20, 30, 42, 56}; }
 
 namespace
 {
-	bool Reject(FString& Error, const TCHAR* Message) { Error = Message; return false; }
+	bool RejectProgression(FString& Error, const TCHAR* Message) { Error = Message; return false; }
 	const UHeroProgressionConfig* Catalog(const FHeroRecord& Hero)
 	{
 		const UUnitDefinition* Def = Hero.Definition.LoadSynchronous();
@@ -143,10 +143,10 @@ bool FHeroProgressionRules::Purchase(FHeroRecord& Hero, FName AcquisitionId, FSt
 {
 	Error.Reset();
 	const UHeroProgressionConfig* Config = Catalog(Hero);
-	if (!Config || Hero.bPermanentlyDead || !IsValid(Hero)) { return Reject(Error, TEXT("Invalid hero or missing class progression catalog.")); }
+	if (!Config || Hero.bPermanentlyDead || !IsValid(Hero)) { return RejectProgression(Error, TEXT("Invalid hero or missing class progression catalog.")); }
 	FHeroRecord Next = Hero;
 	if (!ApplyPurchase(Next, *Config, AcquisitionId))
-	{ return Reject(Error, TEXT("Purchase requires a free point, preceding direction steps, an available stat increase and no conflicting specialization.")); }
+	{ return RejectProgression(Error, TEXT("Purchase requires a free point, preceding direction steps, an available stat increase and no conflicting specialization.")); }
 	Hero = MoveTemp(Next); return true;
 }
 
@@ -154,7 +154,7 @@ bool FHeroProgressionRules::SetLoadout(FHeroRecord& Hero, const TArray<FName>& S
 {
 	Error.Reset();
 	if (!Catalog(Hero) || Hero.bPermanentlyDead || !IsValid(Hero) || !ValidSlots(Hero, Slots))
-	{ return Reject(Error, TEXT("Loadout requires distinct learned class abilities in open slots.")); }
+	{ return RejectProgression(Error, TEXT("Loadout requires distinct learned class abilities in open slots.")); }
 	Hero.AbilitySlots = Slots; return true;
 }
 
@@ -162,7 +162,7 @@ bool FHeroProgressionRules::PreviewRespec(const FHeroRecord& Hero, FHeroRespecPr
 {
 	Error.Reset(); Out = {};
 	if (!Catalog(Hero) || Hero.bPermanentlyDead || !IsValid(Hero) || Hero.AcquisitionIds.IsEmpty())
-	{ return Reject(Error, TEXT("Respec requires a living hero with spent points.")); }
+	{ return RejectProgression(Error, TEXT("Respec requires a living hero with spent points.")); }
 	Out.ReturnedPoints = Hero.AcquisitionIds.Num();
 	Out.ResultingUnspentPoints = Hero.UnspentPoints + Out.ReturnedPoints;
 	Out.Price = int64(20) * Out.ReturnedPoints; return true;
@@ -172,7 +172,7 @@ bool FHeroProgressionRules::Respec(FHeroRecord& Hero, int64& TownGold, FString& 
 {
 	FHeroRespecPreview Preview;
 	if (!PreviewRespec(Hero, Preview, Error)) { return false; }
-	if (TownGold < Preview.Price) { return Reject(Error, TEXT("Not enough town gold for respec.")); }
+	if (TownGold < Preview.Price) { return RejectProgression(Error, TEXT("Not enough town gold for respec.")); }
 	FHeroRecord Next = Hero;
 	const TArray<FName> PreviousSlots = Next.AbilitySlots;
 	Initialize(Next);

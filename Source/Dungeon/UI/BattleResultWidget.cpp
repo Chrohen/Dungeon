@@ -134,6 +134,10 @@ FText UBattleResultWidget::MakeFloorSummary(const FFloorResult& Result)
 
 void UBattleResultWidget::ShowScreen(EBattleResultScreen NewScreen)
 {
+	if (NewScreen == EBattleResultScreen::None || TransitionRequest != EFloorTransitionRequest::None)
+	{
+		UHeroProgressionWidget::CloseForPlayer(GetOwningPlayer());
+	}
 	Screen = NewScreen;
 	ProgressionButton->SetVisibility(FrozenResult.IsCommitted() && FrozenResult.IsMainRewardEligible() && TransitionRequest == EFloorTransitionRequest::None && Screen != EBattleResultScreen::None ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	if (Screen == EBattleResultScreen::None)

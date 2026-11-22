@@ -104,6 +104,7 @@ void UExpeditionFlowWidget::ShowTown() { Show(true); }
 void UExpeditionFlowWidget::ShowPreparation() { Show(false); }
 void UExpeditionFlowWidget::Show(bool bTown)
 {
+	UHeroProgressionWidget::CloseForPlayer(GetOwningPlayer());
 	bTownScreen = bTown; bConfirmingDeparture = false;
 	PartyError.Reset(); HireError.Reset(); DepartureError.Reset();
 	SetVisibility(ESlateVisibility::Visible); Refresh();
@@ -315,6 +316,7 @@ void UExpeditionFlowWidget::Depart()
 	UFloorDefinition* First = GetFirstFloor();
 	if (!GM || !GM->ExpeditionDefinition || GM->ExpeditionDefinition->Goal.IsEmpty() || !First || !First->bRequirePreparationConfirmation)
 	{ DepartureError = TEXT("Экспедиция недоступна: назначьте маршрут и подготовку первого этажа"); Refresh(); return; }
+	UHeroProgressionWidget::CloseForPlayer(GetOwningPlayer());
 	{
 		TGuardValue<bool> Guard(bProcessing, true); Rows->SetIsEnabled(false);
 		const FExpeditionSaveState Before = E->CaptureState();

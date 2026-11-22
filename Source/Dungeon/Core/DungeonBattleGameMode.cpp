@@ -16,6 +16,8 @@
 #include "Save/DungeonSaveStorage.h"
 #include "Save/DungeonSaveGame.h"
 #include "UI/ExpeditionFlowWidget.h"
+#include "UI/HeroProgressionWidget.h"
+#include "UI/UIUtils.h"
 
 ADungeonBattleGameMode::ADungeonBattleGameMode()
 {
@@ -64,7 +66,7 @@ void ADungeonBattleGameMode::StartPlay()
 		if (APlayerController* PC = World->GetFirstPlayerController())
 		{
 			ExpeditionFlow = CreateWidget<UExpeditionFlowWidget>(PC, UExpeditionFlowWidget::StaticClass());
-			ExpeditionFlow->AddToViewport(1000); ExpeditionFlow->SetVisibility(ESlateVisibility::Collapsed);
+			ExpeditionFlow->AddToViewport(DungeonUI::ExpeditionFlowZOrder); ExpeditionFlow->SetVisibility(ESlateVisibility::Collapsed);
 		}
 	}
 
@@ -241,6 +243,7 @@ void ADungeonBattleGameMode::ResolvePrototypeRoute()
 void ADungeonBattleGameMode::RefreshLoadedExpeditionFlow()
 {
 	if (!ExpeditionFlow) { return; }
+	UHeroProgressionWidget::CloseForPlayer(ExpeditionFlow->GetOwningPlayer());
 	if (ExpeditionFlow) { ExpeditionFlow->SetVisibility(ESlateVisibility::Collapsed); }
 	UBattleSubsystem* B = GetWorld()->GetSubsystem<UBattleSubsystem>();
 	UExpeditionSubsystem* E = B->GetExpedition();

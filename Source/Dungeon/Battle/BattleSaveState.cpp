@@ -464,7 +464,8 @@ bool UBattleSubsystem::ValidateSave(const UDungeonSaveGame& Save, FString& Error
 			TMap<int32, int32> ExpectedSpawnOrders;
 			for (const FWaveDefinition& Wave : SavedFloor->Waves)
 			{
-				if (Wave.SpawnRound < Save.TurnNumber) { ++ExpectedProcessedWaves; }
+				// Round-zero waves are already spawned while preparation is awaiting confirmation.
+				if (Wave.SpawnRound < Save.TurnNumber || (bPreparation && Wave.SpawnRound == 0)) { ++ExpectedProcessedWaves; }
 				if (Wave.SpawnRound <= Save.TurnNumber)
 				{
 					++ExpectedAnnouncedWaves;

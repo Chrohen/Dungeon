@@ -27,11 +27,14 @@ class DUNGEON_API UHeroProgressionWidget : public UUserWidget
 {
 	GENERATED_BODY()
 public:
-	static void Open(APlayerController* Player, FGuid HeroId = FGuid(), FSimpleDelegate OnClosed = FSimpleDelegate());
+	static UHeroProgressionWidget* Open(APlayerController* Player, FGuid HeroId = FGuid(), FSimpleDelegate OnClosed = FSimpleDelegate());
+	// Screen transitions dismiss the modal without rebuilding its previous host.
+	static void CloseForPlayer(APlayerController* Player);
 	void Execute(EProgressionCommand Command, FGuid Id, FName Item, int32 SlotIndex);
 protected:
 	virtual void NativeOnInitialized() override;
 private:
+	void Close(bool bNotifyHost);
 	void Refresh();
 	void Label(const FString& Text);
 	UProgressionButton* Choice(const FString& Text, EProgressionCommand Command, bool Enabled = true, const FString& Reason = FString());

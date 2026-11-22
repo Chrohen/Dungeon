@@ -1,5 +1,6 @@
 #include "UI/HeroProgressionWidget.h"
 #include "Blueprint/WidgetTree.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Components/Border.h"
 #include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
@@ -12,16 +13,53 @@
 #include "Data/AbilityDefinition.h"
 #include "Abilities/AbilityParams.h"
 #include "UI/AbilityButtonWidget.h"
+#include "UI/UIUtils.h"
+#include "GameFramework/PlayerController.h"
 
 void UProgressionButton::Choose()
 {
 	if (Panel && GetIsEnabled()) { Panel->Execute(Command, HeroId, ItemId, SlotIndex); }
 }
-void UHeroProgressionWidget::Open(APlayerController* Player, FGuid HeroId, FSimpleDelegate OnClosed)
+UHeroProgressionWidget* UHeroProgressionWidget::Open(APlayerController* Player, FGuid HeroId, FSimpleDelegate OnClosed)
+{
+	if (!Player || !Player->GetGameInstance()) { return nullptr; }
+	const auto* Expedition = Player->GetGameInstance()->GetSubsystem<UExpeditionSubsystem>();
+	if (!Expedition) { return nullptr; }
+	const auto& State = Expedition->GetExpedition();
+	if (State.Phase != EExpeditionPhase::Town && !(State.Phase == EExpeditionPhase::Result
+		&& !State.Results.IsEmpty() && State.Results.Last().IsCommitted() && State.Results.Last().IsMainRewardEligible()))
+	{
+		CloseForPlayer(Player);
+		return nullptr;
+	}
+	TArray<UUserWidget*> Panels;
+	UWidgetBlueprintLibrary::GetAllWidgetsOfClass(Player, Panels, StaticClass());
+	for (UUserWidget* Existing : Panels)
+	{
+		if (Existing->GetOwningPlayer() == Player) { return CastChecked<UHeroProgressionWidget>(Existing); }
+	}
+	auto* Panel = CreateWidget<UHeroProgressionWidget>(Player, StaticClass());
+	if (!Panel) { return nullptr; }
+	Panel->Closed = OnClosed; Panel->SelectedHero = HeroId;
+	Panel->AddToViewport(DungeonUI::HeroProgressionZOrder); Panel->Refresh();
+	return Panel;
+}
+void UHeroProgressionWidget::CloseForPlayer(APlayerController* Player)
 {
 	if (!Player) { return; }
-	auto* Panel = CreateWidget<UHeroProgressionWidget>(Player, StaticClass());
-	Panel->Closed = OnClosed; Panel->SelectedHero = HeroId; Panel->AddToViewport(100); Panel->Refresh();
+	TArray<UUserWidget*> Panels;
+	UWidgetBlueprintLibrary::GetAllWidgetsOfClass(Player, Panels, StaticClass());
+	for (UUserWidget* Panel : Panels)
+	{
+		if (Panel->GetOwningPlayer() == Player) { CastChecked<UHeroProgressionWidget>(Panel)->Close(false); }
+	}
+}
+void UHeroProgressionWidget::Close(bool bNotifyHost)
+{
+	const FSimpleDelegate OnClosed = Closed;
+	Closed.Unbind();
+	RemoveFromParent();
+	if (bNotifyHost) { OnClosed.ExecuteIfBound(); }
 }
 void UHeroProgressionWidget::NativeOnInitialized()
 {
@@ -171,7 +209,7 @@ void UHeroProgressionWidget::Refresh()
 void UHeroProgressionWidget::Execute(EProgressionCommand Command, FGuid Id, FName Item, int32 SlotIndex)
 {
 	if (bProcessing) { return; }
-	if (Command == EProgressionCommand::Close) { RemoveFromParent(); Closed.ExecuteIfBound(); return; }
+	if (Command == EProgressionCommand::Close) { Close(true); return; }
 	if (Command == EProgressionCommand::Hero) { SelectedHero = Id; bPreview = false; Page = 0; Error.Reset(); Refresh(); return; }
 	auto* E = GetGameInstance()->GetSubsystem<UExpeditionSubsystem>();
 	{

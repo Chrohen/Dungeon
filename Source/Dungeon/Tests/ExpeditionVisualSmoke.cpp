@@ -8,7 +8,9 @@
 #include "Components/TextBlock.h"
 #include "Data/UnitDefinition.h"
 #include "Blueprint/WidgetTree.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
 #include "UI/ExpeditionFlowWidget.h"
+#include "UI/HeroProgressionWidget.h"
 #include "UI/BattleResultWidget.h"
 #include "Units/HeroUnit.h"
 #include "Battle/BattleSubsystem.h"
@@ -20,6 +22,7 @@
 #include "Engine/GameInstance.h"
 #include "Units/MonsterUnit.h"
 #include "Misc/Paths.h"
+#include "Misc/App.h"
 #include "ShaderCompiler.h"
 
 class FExpeditionVisualCapture : public IAutomationLatentCommand
@@ -166,12 +169,32 @@ public:
 			UBattleResultWidget* Result = nullptr;
 			for (TObjectIterator<UBattleResultWidget> It; It; ++It) { if (It->GetWorld() == World) { Result = *It; break; } }
 			if (!Result) { Test->AddError(TEXT("No mandatory result widget")); return true; }
+			auto ProgressionPanels = [&]()
+			{
+				TArray<UUserWidget*> Found;
+				UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, Found, UHeroProgressionWidget::StaticClass());
+				return Found;
+			};
+			if (Stage == 7 || Stage == 9)
+			{
+				UButton* Progression = CastChecked<UButton>(Result->GetWidgetFromName(TEXT("ProgressionButton")));
+				Test->TestTrue(TEXT("successful result allows progression"), Progression->IsVisible());
+				Progression->OnClicked.Broadcast(); Progression->OnClicked.Broadcast();
+				if (!Test->TestEqual(TEXT("result progression cannot stack"), ProgressionPanels().Num(), 1)) { return true; }
+				if (Stage == 7)
+				{
+					CastChecked<UHeroProgressionWidget>(ProgressionPanels()[0])->Execute(EProgressionCommand::Close, FGuid(), NAME_None, 0);
+					Test->TestEqual(TEXT("result progression closes"), ProgressionPanels().Num(), 0);
+				}
+			}
+			else { Test->TestNull(TEXT("defeat cannot open progression"), UHeroProgressionWidget::Open(World->GetFirstPlayerController())); }
 			UButton* Button = CastChecked<UButton>(Result->GetWidgetFromName(TEXT("PrimaryButton")));
 			if (!Test->TestTrue(TEXT("transition button enabled"), Button->GetIsEnabled())) { return true; }
 			Button->OnClicked.Broadcast();
 			if (Stage == 7) { Test->TestEqual(TEXT("result reviewed"), Battle->GetFloorPhase(), EFloorPhase::Transition); }
 			if (Stage == 9)
 			{
+				Test->TestEqual(TEXT("next floor dismisses result progression"), ProgressionPanels().Num(), 0);
 				Test->TestEqual(TEXT("next floor via button"), World->GetGameInstance()->GetSubsystem<UExpeditionSubsystem>()->GetExpedition().Depth, 2);
 				Test->TestEqual(TEXT("second preparation"), Battle->GetCurrentPhase(), EBattlePhase::Preparation);
 				Test->TestTrue(TEXT("preparation visible"), Panel->IsVisible());
@@ -202,7 +225,7 @@ private:
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FExpeditionVisualSmoke, "Dungeon.UI.ExpeditionVisualSmoke", EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
 bool FExpeditionVisualSmoke::RunTest(const FString& Parameters)
 {
-	if (!GEngine->GameViewport) { AddInfo(TEXT("Opt-in: use L_TEST_ExpeditionRoute -game -DungeonNoSave.")); return true; }
+	if (!GEngine->GameViewport || !FApp::CanEverRender()) { AddError(TEXT("Requires L_TEST_ExpeditionRoute -game -DungeonNoSave and a rendering viewport.")); return false; }
 	ADD_LATENT_AUTOMATION_COMMAND(FExpeditionVisualCapture(this)); return true;
 }
 #endif
