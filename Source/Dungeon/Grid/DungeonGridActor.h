@@ -10,6 +10,8 @@ class UBattlefieldConfig;
 class UBoxComponent;
 class UGridHighlightComponent;
 class UInstancedStaticMeshComponent;
+class UStaticMesh;
+class UMaterialInterface;
 class UTileTypeDefinition;
 class UScenarioPresentationComponent;
 
@@ -25,6 +27,10 @@ public:
 	// Создаёт модель, применяет TileOverrides через SetTileType, расставляет инстансы тайлов,
 	// задаёт размер PickPlane. Повторный вызов перестраивает поле
 	void BuildFromConfig(UBattlefieldConfig* InConfig);
+
+	// Render-only rebuild. The historical ART-01 comparison uses the original meshes.
+	void RebuildTileVisuals(bool bUseStoneModules = true);
+	void RefreshStoneAccents(const class UBattleSubsystem& Battle);
 
 	// Мировая позиция центра верхней грани клетки (Z = 0 в локальных координатах актёра).
 	// Границы поля не проверяются
@@ -61,9 +67,21 @@ private:
 	UPROPERTY()
 	TObjectPtr<UBattlefieldConfig> Config;
 
-	// По одному ISM на тип тайла, без коллизии
+	void BuildStoneModules(const TArray<FIntPoint>& Floor, const TArray<FIntPoint>& Blocks);
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> StoneCube;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> StoneMaterial;
+
 	UPROPERTY(Transient)
-	TMap<TObjectPtr<UTileTypeDefinition>, TObjectPtr<UInstancedStaticMeshComponent>> TileMeshes;
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> TileMeshes;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> Accents;
+
+	TArray<FIntPoint> AccentCandidates;
 
 	// Тонкий бокс на всё поле, верхняя грань на Z = 0. Блокирует только канал ECC_Grid
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Grid", meta = (AllowPrivateAccess = "true"))

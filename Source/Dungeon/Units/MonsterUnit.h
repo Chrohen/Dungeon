@@ -16,6 +16,9 @@ class DUNGEON_API AMonsterUnit : public ADungeonUnit
 public:
 	AMonsterUnit();
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Monster")
+	TObjectPtr<class UStaticMeshComponent> Weapon;
+
 	// Текущее намерение. Меняет только UBattleSubsystem
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Monster")
 	FMonsterIntent Intent;

@@ -9,10 +9,28 @@
 #include "UI/UIUtils.h"
 #include "Units/HeroUnit.h"
 #include "Units/UnitHealthBarComponent.h"
+#include "Engine/Texture2D.h"
+#include "UObject/ConstructorHelpers.h"
+
+UHeroCardWidget::UHeroCardWidget(const FObjectInitializer& Initializer) : Super(Initializer)
+{
+	static ConstructorHelpers::FObjectFinder<UTexture2D> Move(TEXT("/Game/Art/Icons/T_Icon_Move"));
+	static ConstructorHelpers::FObjectFinder<UTexture2D> Action(TEXT("/Game/Art/Icons/T_Icon_Action"));
+	MoveIcon = Move.Object;
+	ActionIcon = Action.Object;
+}
+
+void UHeroCardWidget::SetResourceIcons(UImage& Move, UImage& Action)
+{
+	const auto* Style = GetDefault<UHeroCardWidget>();
+	Move.SetBrushFromTexture(Style->MoveIcon);
+	Action.SetBrushFromTexture(Style->ActionIcon);
+}
 
 void UHeroCardWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	SetResourceIcons(*MoveMark, *AbilityMark);
 
 	SelectButton->OnClicked.AddUniqueDynamic(this, &UHeroCardWidget::OnSelectClicked);
 	SelectionFrame->SetVisibility(ESlateVisibility::Hidden);

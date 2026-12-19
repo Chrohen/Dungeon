@@ -1,40 +1,50 @@
 #include "Objectives/ObjectiveObject.h"
 #include "Battle/BattleSubsystem.h"
 #include "Abilities/AbilityRules.h"
+#include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Core/DungeonCollision.h"
 #include "Engine/StaticMesh.h"
 #include "Grid/BattleOverlayComponent.h"
 #include "Grid/DungeonGridActor.h"
-#include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "UI/BattleWorldLabelWidget.h"
 #include "UObject/ConstructorHelpers.h"
 
 AObjectiveObject::AObjectiveObject()
 {
 	PrimaryActorTick.bCanEverTick = false;
-	Mesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Mesh"));
-	SetRootComponent(Mesh);
+	PickBounds = CreateDefaultSubobject<UBoxComponent>(TEXT("PickBounds"));
+	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("CellOrigin")));
+	PickBounds->SetupAttachment(GetRootComponent());
+	PickBounds->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	PickBounds->SetCollisionResponseToAllChannels(ECR_Ignore);
+	PickBounds->SetCollisionResponseToChannel(ECC_Objective, ECR_Block);
+	PickBounds->SetGenerateOverlapEvents(false);
+	PickBounds->SetCanEverAffectNavigation(false);
+
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube"));
-	Mesh->SetStaticMesh(Cube.Object);
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cone(TEXT("/Engine/BasicShapes/Cone"));
-	Shapes.Add(EObjectiveObjectType::Seal, Cylinder.Object); Shapes.Add(EObjectiveObjectType::Mechanism, Cylinder.Object);
-	Shapes.Add(EObjectiveObjectType::Source, Cone.Object); Shapes.Add(EObjectiveObjectType::Cache, Cube.Object);
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> SealMat(TEXT("/Game/Grid/Scenario/M_Object_Seal"));
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> MechanismMat(TEXT("/Game/Grid/Scenario/M_Object_Mechanism"));
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> SourceMat(TEXT("/Game/Grid/Scenario/M_Object_Source"));
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> CacheMat(TEXT("/Game/Grid/Scenario/M_Object_Cache"));
-	Materials.Add(EObjectiveObjectType::Seal, SealMat.Object); Materials.Add(EObjectiveObjectType::Mechanism, MechanismMat.Object);
-	Materials.Add(EObjectiveObjectType::Source, SourceMat.Object); Materials.Add(EObjectiveObjectType::Cache, CacheMat.Object);
-	Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-	Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
-	Mesh->SetCollisionResponseToChannel(ECC_Objective, ECR_Block);
-	Mesh->SetGenerateOverlapEvents(false);
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Stone(TEXT("/Engine/BasicShapes/BasicShapeMaterial"));
+	CubeShape = Cube.Object;
+	CylinderShape = Cylinder.Object;
+	BaseMaterial = Stone.Object;
+	for (const TCHAR* Name : {TEXT("Mesh"), TEXT("Body"), TEXT("Inset"), TEXT("Cap"),
+		TEXT("FittingA"), TEXT("FittingB"), TEXT("FittingC"), TEXT("FittingD")})
+	{
+		auto* Part = CreateDefaultSubobject<UStaticMeshComponent>(FName(Name));
+		Part->SetupAttachment(GetRootComponent());
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->SetGenerateOverlapEvents(false);
+		Part->SetCanEverAffectNavigation(false);
+		Parts.Add(Part);
+	}
+	Mesh = Parts[0];
 	HealthLabel = CreateDefaultSubobject<UWidgetComponent>(TEXT("HealthLabel"));
-	HealthLabel->SetupAttachment(Mesh);
+	HealthLabel->SetupAttachment(GetRootComponent());
 	HealthLabel->SetWidgetSpace(EWidgetSpace::Screen);
+	HealthLabel->SetPivot(FVector2D(.5, 1.));
 	HealthLabel->SetDrawAtDesiredSize(true);
 	HealthLabel->SetWidgetClass(UBattleWorldLabelWidget::StaticClass());
 	HealthLabel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -43,16 +53,23 @@ AObjectiveObject::AObjectiveObject()
 void AObjectiveObject::Refresh(const FObjectiveObjectState& State, const ADungeonGridActor& Grid, const UBattleSubsystem& Battle)
 {
 	ObjectId = State.ObjectId;
-	SetActorHiddenInGame(State.bDestroyed);
-	SetActorEnableCollision(!State.bDestroyed);
-	const bool bSeal = State.Type == EObjectiveObjectType::Seal;
 	const bool bCache = State.Type == EObjectiveObjectType::Cache;
-	Mesh->SetStaticMesh(Shapes.FindRef(State.Type));
-	Mesh->SetMaterial(0, Materials.FindRef(State.Type));
-	const FVector Scale = bSeal ? FVector(.5f, .5f, .12f) : bCache ? FVector(.55f, .4f, .35f) : FVector(.45f, .45f, .65f);
-	Mesh->SetWorldScale3D(Scale * Grid.GetTileSize() / 100.f);
-	SetActorLocation(Grid.GridToWorld(State.Position) + FVector(0, 0, Scale.Z * Grid.GetTileSize() * .5f));
-	HealthLabel->SetWorldLocation(Grid.GridToWorld(State.Position) + FVector(0, 0, Scale.Z * Grid.GetTileSize() + 16.f));
+	const FScenarioState& Scenario = Battle.GetScenario();
+	const bool bCompleted = State.IsDestructible() && Scenario.ProtectedObjectId == ObjectId
+		&& Scenario.State == EObjectiveState::Completed;
+	EForm Form = EForm::Closed;
+	if (State.bDestroyed) { Form = EForm::Destroyed; }
+	else if (State.bOpened || bCompleted) { Form = EForm::Open; }
+	else if (State.bActivated) { Form = EForm::Active; }
+	else if (State.IsDestructible() && State.Health < State.MaxHealth) { Form = EForm::Damaged; }
+
+	SetActorLocation(Grid.GridToWorld(State.Position));
+	SetActorScale3D(FVector(Grid.GetTileSize() / 100.f));
+	SetActorEnableCollision(!State.bDestroyed);
+	if (ShownType != State.Type || !ShownForm.IsSet() || ShownForm.GetValue() != Form)
+	{
+		UpdateModel(State.Type, Form);
+	}
 	HealthLabel->InitWidget();
 	UBattleWorldLabelWidget* Widget = Cast<UBattleWorldLabelWidget>(HealthLabel->GetUserWidgetObject());
 	if (Widget == nullptr) { return; }
@@ -66,7 +83,12 @@ void AObjectiveObject::Refresh(const FObjectiveObjectState& State, const ADungeo
 	}
 	FString Text = FString::Printf(TEXT("%s #%d"), *Name, ObjectId);
 	FLinearColor Color(.9f, .85f, .55f);
-	if (State.IsDestructible())
+	if (State.bDestroyed)
+	{
+		Text += TEXT("\nРазрушен");
+		Color = FLinearColor(1.f, .55f, .36f);
+	}
+	else if (State.IsDestructible())
 	{
 		int32 Damage = 0; bool bDestroyed = false;
 		Grid.GetOverlay()->GetShownObjectPreview(ObjectId, Damage, bDestroyed);
@@ -90,7 +112,10 @@ void AObjectiveObject::Refresh(const FObjectiveObjectState& State, const ADungeo
 			}
 		}
 		Text += FString::Printf(TEXT("  %d/%d HP\nОжидаемый урон: %d%s"), State.Health, State.MaxHealth, Damage, bDestroyed ? TEXT(" — разрушение") : TEXT(""));
-		Text += State.bDamageable ? TEXT("\nРазрушение: задача провалена") : TEXT("\nНеуязвим");
+		if (Form == EForm::Damaged) { Text += TEXT("\nПовреждён"); }
+		Text += State.bDamageable ? TEXT("\nРазрушение: задача провалена")
+			: !bCompleted ? TEXT("\nНеуязвим")
+			: State.Type == EObjectiveObjectType::Mechanism ? TEXT("\nОткрыт • неуязвим") : TEXT("\nЗащищён • неуязвим");
 		if (Damage > 0) { Color = FLinearColor(1.f, .45f, .2f); }
 		if (Grid.GetOverlay()->WillFailObjective() && Battle.GetScenario().ProtectedObjectId == ObjectId)
 		{
@@ -103,4 +128,102 @@ void AObjectiveObject::Refresh(const FObjectiveObjectState& State, const ADungeo
 			: bCache ? TEXT("\n1 действие • +30 золота") : TEXT("\n1 действие • активация");
 	}
 	Widget->SetLabel(FText::FromString(Text), Color);
+}
+
+void AObjectiveObject::UpdateModel(EObjectiveObjectType Type, EForm Form)
+{
+	ShownType = Type;
+	ShownForm = Form;
+
+	enum EFinish { Basalt, Stone, Bronze, Amber, Jade, Azure, Iron };
+	if (Finishes.IsEmpty())
+	{
+		for (FLinearColor Tint : {FLinearColor(.025f, .019f, .017f), FLinearColor(.085f, .061f, .042f),
+			FLinearColor(.17f, .069f, .018f), FLinearColor(.34f, .095f, .012f),
+			FLinearColor(.015f, .23f, .075f), FLinearColor(.018f, .11f, .28f), FLinearColor(.045f, .042f, .042f)})
+		{
+			auto* Finish = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+			Finish->SetVectorParameterValue(TEXT("Color"), Tint);
+			Finishes.Add(Finish);
+		}
+	}
+
+	// Dimensions are percentages of a tile. Keep each silhouette within its cell.
+	int32 Count = 0;
+	auto Part = [&](EFinish Finish, FVector At, FVector Size, FRotator Rotation = FRotator::ZeroRotator,
+		bool bRound = false)
+	{
+		auto* Component = Parts[Count++].Get();
+		Component->SetStaticMesh(bRound ? CylinderShape : CubeShape);
+		Component->SetMaterial(0, Finishes[Finish]);
+		Component->SetRelativeTransform(FTransform(Rotation, At, Size / 100.f));
+		Component->SetVisibility(true);
+	};
+
+	FVector Extent(26, 26, 26);
+	if (Form == EForm::Destroyed)
+	{
+		Part(Basalt, {0, 0, 3}, {53, 50, 6}, {0, 12, 0});
+		Part(Iron, {-13, 7, 9}, {24, 19, 11}, {15, 28, 19});
+		Part(Bronze, {13, -8, 8}, {20, 12, 9}, {-17, -29, 9});
+		Part(Stone, {14, 13, 6}, {12, 14, 8}, {12, 28, 24});
+		Extent.Z = 8;
+	}
+	else if (Type == EObjectiveObjectType::Seal)
+	{
+		const bool bActive = Form == EForm::Active;
+		Part(Basalt, {0, 0, 3}, {52, 52, 6}, FRotator::ZeroRotator, true);
+		Part(Bronze, {0, 0, 7}, {44, 44, 3}, FRotator::ZeroRotator, true);
+		Part(Stone, {0, 0, 9}, {37, 37, 3}, FRotator::ZeroRotator, true);
+		Part(bActive ? Jade : Amber, {0, 0, bActive ? 14. : 11.}, {18, 18, bActive ? 9. : 3.}, {0, 45, 0});
+		Part(Bronze, {0, 0, 11}, {30, 3, 2});
+		Extent.Z = bActive ? 9.5 : 6.5;
+	}
+	else if (Type == EObjectiveObjectType::Cache)
+	{
+		const bool bOpen = Form == EForm::Open;
+		Part(Basalt, {0, 0, 6}, {52, 38, 12});
+		Part(Bronze, {0, 0, 13}, {50, 36, 4});
+		Part(Iron, {0, 0, 16}, {42, 29, 4});
+		const double LidY = bOpen ? -16. : 0.;
+		const double LidZ = bOpen ? 29. : 20.;
+		const FRotator LidAngle(0, 0, bOpen ? -65. : 0.);
+		Part(Stone, {0, LidY, LidZ}, {51, 34, 7}, LidAngle);
+		Part(Bronze, {-16, LidY, LidZ + 1}, {4, 35, 8}, LidAngle);
+		Part(Bronze, {16, LidY, LidZ + 1}, {4, 35, 8}, LidAngle);
+		Part(bOpen ? Iron : Amber, {0, 19, 15}, {11, 4, 9});
+		Extent = FVector(26, 22, bOpen ? 24. : 13.);
+	}
+	else
+	{
+		const bool bOpen = Form == EForm::Open;
+		const bool bDamaged = Form == EForm::Damaged;
+		Part(Basalt, {0, 0, 4}, {53, 53, 8}, FRotator::ZeroRotator, true);
+		Part(Stone, {0, 0, 11}, {45, 45, 9}, FRotator::ZeroRotator, true);
+		Part(Bronze, {0, 0, 16}, {39, 39, 4}, FRotator::ZeroRotator, true);
+		if (Type == EObjectiveObjectType::Source)
+		{
+			Part(bOpen ? Jade : bDamaged ? Amber : Azure, {0, 0, bDamaged ? 25. : 33.},
+				{19, 19, bDamaged ? 19. : 32.}, {bDamaged ? 25. : 8., 45, 16});
+			Part(Bronze, {-16, 0, 20}, {6, 14, 13}, {-12, 0, 0});
+			Part(Bronze, {16, 0, 20}, {6, 14, 13}, {12, 0, 0});
+			Extent.Z = bDamaged ? 20 : 27;
+		}
+		else
+		{
+			Part(Iron, {0, 0, 25}, {31, 31, 21});
+			Part(bOpen ? Jade : Amber, {0, 0, bOpen ? 37. : 48.}, {18, 18, 8}, {0, 45, 0});
+			Part(Bronze, {-15, 0, 31}, {7, 36, 30}, {bDamaged ? -22. : 0., 0, 0});
+			Part(Bronze, {15, 0, 31}, {7, 36, 30}, {bOpen ? 34. : 0., 0, 0});
+			Part(bDamaged ? Iron : Bronze, {0, 0, bOpen ? 46. : 38.}, {9, bOpen ? 46. : 31., 7},
+				{0, bOpen ? 45. : bDamaged ? -28. : 0., bDamaged ? 24. : 0.});
+		}
+	}
+	for (; Count < Parts.Num(); ++Count)
+	{
+		Parts[Count]->SetVisibility(false);
+	}
+	PickBounds->SetBoxExtent(Extent);
+	PickBounds->SetRelativeLocation(FVector(0, 0, Extent.Z));
+	HealthLabel->SetRelativeLocation(FVector(0, 0, 2 * Extent.Z + 11));
 }

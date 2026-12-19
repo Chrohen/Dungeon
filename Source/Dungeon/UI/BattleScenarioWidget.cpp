@@ -21,12 +21,14 @@ void UBattleScenarioWidget::NativeOnInitialized()
 	WidgetTree->RootWidget = Canvas;
 	Canvas->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	UBorder* Back = WidgetTree->ConstructWidget<UBorder>();
-	Back->SetBrushColor(FLinearColor(.04f, .04f, .04f, .92f)); Back->SetPadding(FMargin(10.f));
+	Back->SetBrushColor(FLinearColor(.04f, .04f, .04f, .92f)); Back->SetPadding(FMargin(PanelPadding));
 	UCanvasPanelSlot* Position = Canvas->AddChildToCanvas(Back);
 	Position->SetAnchors(FAnchors(1.f, 0.f)); Position->SetAlignment(FVector2D(1.f, 0.f));
-	Position->SetPosition(FVector2D(-20.f, 80.f)); Position->SetAutoSize(true);
+	Position->SetPosition(FVector2D(-RightInset, TopInset)); Position->SetAutoSize(true);
 	USizeBox* Size = WidgetTree->ConstructWidget<USizeBox>();
-	Size->SetWidthOverride(340.f); Size->SetHeightOverride(300.f); Back->SetContent(Size);
+	Size->SetWidthOverride(PanelWidth - 2 * PanelPadding);
+	Size->SetHeightOverride(PanelHeight - 2 * PanelPadding);
+	Back->SetContent(Size);
 	UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(); Size->SetContent(Box);
 	Status = WidgetTree->ConstructWidget<UTextBlock>();
 	FSlateFontInfo StatusFont = Status->GetFont(); StatusFont.Size = 14; Status->SetFont(StatusFont);

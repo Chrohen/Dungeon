@@ -49,7 +49,7 @@ private:
 	UTextBlock* Text(UPanelWidget* Parent, const FString& Value, int32 FontSize = 16);
 	UVerticalBox* Panel(UPanelWidget* Parent);
 	UExpeditionChoiceButton* Button(UPanelWidget* Parent, const FString& Caption, EExpeditionUIAction Action,
-		bool bEnabled = true, const FString& Reason = FString());
+		bool bEnabled = true, const FString& Reason = FString(), const UUnitDefinition* Portrait = nullptr);
 	void HeroCard(UPanelWidget* Parent, const FGuid& Id);
 	UPROPERTY() TObjectPtr<UVerticalBox> Rows;
 	UPROPERTY() TObjectPtr<UExpeditionChoiceButton> StartButton;

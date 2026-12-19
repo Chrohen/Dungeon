@@ -1,6 +1,13 @@
 #include "UI/UnitTooltipWidget.h"
+#include "UI/BattleScenarioWidget.h"
 #include "Battle/BattleSubsystem.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
+#include "Components/SizeBox.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/TextBlock.h"
 #include "Data/AbilityDefinition.h"
@@ -21,6 +28,12 @@ void UUnitTooltipWidget::SetUnit(ADungeonUnit* InUnit)
 	}
 
 	Unit = InUnit;
+	if (Portrait)
+	{
+		auto* Texture = InUnit->Definition ? InUnit->Definition->Icon.Get() : nullptr;
+		DungeonUI::SetIcon(Portrait, Texture);
+		if (!Texture) { Portrait->SetVisibility(ESlateVisibility::Collapsed); }
+	}
 	Refresh();
 	UpdatePosition();
 	SetVisibility(ESlateVisibility::HitTestInvisible);
@@ -118,6 +131,22 @@ FText UUnitTooltipWidget::MakeIntentText(const AMonsterUnit& Monster, const TArr
 void UUnitTooltipWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	// Nested HUD widgets have their authored content available at construction.
+	if (auto* Border = Cast<UBorder>(GetWidgetFromName(TEXT("TooltipBorder"))); !Portrait && Border && Border->GetContent())
+	{
+		UWidget* Details = Border->GetContent();
+		auto* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+		Border->SetContent(Row);
+		Portrait = WidgetTree->ConstructWidget<UImage>();
+		auto* Box = WidgetTree->ConstructWidget<USizeBox>();
+		Box->SetWidthOverride(72.f);
+		Box->SetHeightOverride(72.f);
+		Box->SetContent(Portrait);
+		auto* PortraitSlot = Row->AddChildToHorizontalBox(Box);
+		PortraitSlot->SetVerticalAlignment(VAlign_Center);
+		PortraitSlot->SetPadding(FMargin(0,0,8,0));
+		Row->AddChildToHorizontalBox(Details)->SetVerticalAlignment(VAlign_Center);
+	}
 
 	if (UBattleSubsystem* Battle = DungeonUI::GetBattle(*this))
 	{
@@ -190,5 +219,14 @@ void UUnitTooltipWidget::UpdatePosition()
 	const FVector2D Size = GetDesiredSize();
 	Position.X = FMath::Clamp(Position.X, 0.0, FMath::Max(ViewportSize.X - Size.X, 0.0));
 	Position.Y = FMath::Clamp(Position.Y, 0.0, FMath::Max(ViewportSize.Y - Size.Y, 0.0));
+	// The scenario panel lives on a higher viewport layer than the battle HUD.
+	using FPanel = UBattleScenarioWidget;
+	const double PanelLeft = ViewportSize.X - FPanel::RightInset - FPanel::PanelWidth;
+	if (BoundBattle.IsValid() && BoundBattle->GetFloorDefinition() &&
+		Position.Y < FPanel::TopInset + FPanel::PanelHeight && Position.Y + Size.Y > FPanel::TopInset &&
+		Position.X + Size.X > PanelLeft)
+	{
+		Position.X = FMath::Max(0., FMath::Min(PanelLeft, Position.X - CursorOffset.X) - Size.X - CursorOffset.X);
+	}
 	CanvasSlot->SetPosition(Position);
 }

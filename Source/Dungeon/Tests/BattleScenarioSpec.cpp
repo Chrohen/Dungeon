@@ -14,6 +14,8 @@
 #include "Grid/ScenarioPresentationComponent.h"
 #include "Objectives/ObjectiveObject.h"
 #include "Components/StaticMeshComponent.h"
+#include "Core/DungeonCollision.h"
+#include "Engine/World.h"
 #include "UI/BattleScenarioWidget.h"
 #include "Kismet/GameplayStatics.h"
 #include "Save/DungeonSaveGame.h"
@@ -98,6 +100,25 @@ BEGIN_DEFINE_SPEC(FBattleScenarioSpec, "Dungeon.Scenarios.Battle",
 		if (!TestNotNull(FString::Printf(TEXT("load: %s"), *Error), Save.Get())) { return false; }
 		return TestTrue("restore", Battle->RestoreSave(*Save, World.GetGrid(), Error));
 	}
+	void CheckPicking(int32 Id, bool bLive)
+	{
+		auto* Grid = World.GetGrid();
+		const FIntPoint Tile = Battle->FindObjectById(Id)->Position;
+		auto* Model = Grid->GetScenarioPresentation()->FindObject(Id);
+		if (!TestNotNull("visible representation", Model)) { return; }
+		const FVector Cell = Grid->GridToWorld(Tile);
+		TestTrue("model anchored at the occupied cell", Model->GetActorLocation().Equals(Cell));
+		TestFalse("model remains visible", Model->IsHidden());
+		TestEqual("actor collision follows lifetime", Model->GetActorEnableCollision(), bLive);
+		const FVector Start = Cell + FVector(0, 0, Grid->GetTileSize());
+		const FVector End = Cell - FVector(0, 0, Grid->GetTileSize());
+		FHitResult Hit;
+		TestTrue("grid plane remains independently traceable", Grid->GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Grid));
+		TestTrue("grid trace hits grid", Hit.GetActor() == Grid);
+		TestEqual("objective trace follows lifetime", Grid->GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Objective), bLive);
+		if (bLive) { TestTrue("objective trace hits the matching actor", Hit.GetActor() == Model); }
+		TestEqual("cell occupancy follows lifetime", Grid->GetModel().IsObjectOccupied(Tile), bLive);
+	}
 END_DEFINE_SPEC(FBattleScenarioSpec)
 
 void FBattleScenarioSpec::Define()
@@ -148,6 +169,9 @@ void FBattleScenarioSpec::Define()
 		UScenarioPresentationComponent* Presentation = World.GetGrid()->GetScenarioPresentation();
 		AObjectiveObject* Mechanism = Presentation->FindObject(12);
 		if (!TestNotNull("mechanism actor", Mechanism)) { return; }
+		CheckPicking(10, true);
+		CheckPicking(12, true);
+		TestEqual("adjacent seal accepts interaction", Battle->CanInteract(Battle->GetHeroes()[0], 10), EBattleActionResult::Success);
 		TestEqual("separate identity", Mechanism->GetObjectId(), 12);
 		TestTrue("initial task", UBattleScenarioWidget::MakeSummary(*Battle).ToString().Contains(TEXT("Открытие: 0/2")));
 		TestEqual("entrance markers", World.GetGrid()->GetHighlight()->GetLayerTileCount(EGridHighlightLayer::Entrance), 2);
@@ -158,11 +182,14 @@ void FBattleScenarioSpec::Define()
 		TestTrue("one of two shown", UBattleScenarioWidget::MakeSummary(*Battle).ToString().Contains(TEXT("Открытие: 1/2")));
 		Battle->EndPlayerTurn();
 		TestTrue("exit open shown", UBattleScenarioWidget::MakeSummary(*Battle).ToString().Contains(TEXT("Выход открыт")));
+		TestEqual("activated seal refuses a second interaction", Battle->CanInteract(Battle->GetHeroes()[0], 10), EBattleActionResult::InvalidObject);
+		CheckPicking(12, true);
 		TestFalse("display did not evacuate", Battle->IsBattleOver());
 		TStrongObjectPtr<UDungeonSaveGame> Save(NewObject<UDungeonSaveGame>()); FString Error;
 		TestTrue("capture", Battle->CaptureSave(*Save, Error));
 		TestTrue("restore", Battle->RestoreSave(*Save, World.GetGrid(), Error));
 		TestNotNull("restored representation", Presentation->FindObject(12));
+		CheckPicking(12, true);
 		TestTrue("restored task", UBattleScenarioWidget::MakeSummary(*Battle).ToString().Contains(TEXT("Выход открыт")));
 	});
 	It("validates and starts the supplied playable presentation floor", [this]()
@@ -195,6 +222,7 @@ void FBattleScenarioSpec::Define()
 	});
 	It("gives final-phase mechanism destruction priority over passage completion", [this]()
 	{
+		World.GetGrid()->DispatchBeginPlay();
 		Passage();
 		if (!Start() || !ActivateBoth()) { return; }
 		Battle->EndPlayerTurn();
@@ -209,6 +237,12 @@ void FBattleScenarioSpec::Define()
 		TestEqual("no second tick", Battle->GetScenario().TimerProgress, 1);
 		TestFalse("closed", Battle->GetScenario().bForwardExitOpen);
 		TestEqual("retreat remains possible", Battle->GetResult(), EBattleResult::None);
+		CheckPicking(12, false);
+		if (SaveToDisk() && LoadFromDisk())
+		{
+			CheckPicking(12, false);
+			TestFalse("restored forward exit stays closed", Battle->GetScenario().bForwardExitOpen);
+		}
 	});
 	It("does not advance protection before all delayed intents finish", [this]()
 	{

@@ -8,6 +8,8 @@
 #include "Components/BoxComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -18,6 +20,10 @@ namespace
 ADungeonGridActor::ADungeonGridActor()
 {
 	PrimaryActorTick.bCanEverTick = false;
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Material(TEXT("/Engine/BasicShapes/BasicShapeMaterial"));
+	StoneCube = Cube.Object;
+	StoneMaterial = Material.Object;
 
 	USceneComponent* Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
@@ -41,10 +47,10 @@ ADungeonGridActor::ADungeonGridActor()
 
 void ADungeonGridActor::BuildFromConfig(UBattlefieldConfig* InConfig)
 {
-	ClearTileMeshes();
 	Config = InConfig;
 	if (InConfig == nullptr)
 	{
+		ClearTileMeshes();
 		Model = FGridModel();
 		return;
 	}
@@ -60,6 +66,19 @@ void ADungeonGridActor::BuildFromConfig(UBattlefieldConfig* InConfig)
 		}
 	}
 
+	RebuildTileVisuals();
+	const float FieldWidth = Model.Width * TileSize;
+	const float FieldHeight = Model.Height * TileSize;
+	PickPlane->SetBoxExtent(FVector(FieldWidth * 0.5f, FieldHeight * 0.5f, PickPlaneThickness * 0.5f));
+	PickPlane->SetRelativeLocation(FVector(FieldWidth * 0.5f, FieldHeight * 0.5f, -PickPlaneThickness * 0.5f));
+}
+
+void ADungeonGridActor::RebuildTileVisuals(bool bUseStoneModules)
+{
+	ClearTileMeshes();
+	if (!Config) { return; }
+	const UBattlefieldConfig* InConfig = Config;
+	TArray<FIntPoint> Floor, Blocks;
 	// Клетки каждого типа, в порядке обхода поля
 	TMap<UTileTypeDefinition*, TArray<FIntPoint>> TilesByType;
 	for (int32 Y = 0; Y < Model.Height; ++Y)
@@ -95,6 +114,20 @@ void ADungeonGridActor::BuildFromConfig(UBattlefieldConfig* InConfig)
 			continue;
 		}
 
+		if (bUseStoneModules && StoneCube && StoneMaterial)
+		{
+			const FString Package = Mesh->GetOutermost()->GetName();
+			if (Type->bPassable && Package == TEXT("/Game/Grid/Models/tileBrickA_medium/StaticMeshes/tileBrickA_medium"))
+			{
+				Floor.Append(Pair.Value);
+				continue;
+			}
+			if (!Type->bPassable && Package == TEXT("/Game/Grid/Models/tileStalagmite_medium/StaticMeshes/tileStalagmite_medium"))
+			{
+				Blocks.Append(Pair.Value);
+				continue;
+			}
+		}
 		UInstancedStaticMeshComponent* Ism = NewObject<UInstancedStaticMeshComponent>(this, NAME_None, RF_Transient);
 		Ism->SetStaticMesh(Mesh);
 		Ism->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -109,13 +142,9 @@ void ADungeonGridActor::BuildFromConfig(UBattlefieldConfig* InConfig)
 			Location.Z -= TopOffset;
 			Ism->AddInstance(FTransform(Location), /*bWorldSpace=*/false);
 		}
-		TileMeshes.Add(Type, Ism);
+		TileMeshes.Add(Ism);
 	}
-
-	const float FieldWidth = Model.Width * TileSize;
-	const float FieldHeight = Model.Height * TileSize;
-	PickPlane->SetBoxExtent(FVector(FieldWidth * 0.5f, FieldHeight * 0.5f, PickPlaneThickness * 0.5f));
-	PickPlane->SetRelativeLocation(FVector(FieldWidth * 0.5f, FieldHeight * 0.5f, -PickPlaneThickness * 0.5f));
+	BuildStoneModules(Floor, Blocks);
 }
 
 FVector ADungeonGridActor::GridToWorld(FIntPoint Coord) const
@@ -154,11 +183,13 @@ FVector ADungeonGridActor::GridToLocal(FIntPoint Coord) const
 
 void ADungeonGridActor::ClearTileMeshes()
 {
-	for (const TPair<TObjectPtr<UTileTypeDefinition>, TObjectPtr<UInstancedStaticMeshComponent>>& Pair : TileMeshes)
+	Accents = nullptr;
+	AccentCandidates.Reset();
+	for (UInstancedStaticMeshComponent* Mesh : TileMeshes)
 	{
-		if (Pair.Value != nullptr)
+		if (Mesh != nullptr)
 		{
-			Pair.Value->DestroyComponent();
+			Mesh->DestroyComponent();
 		}
 	}
 	TileMeshes.Empty();

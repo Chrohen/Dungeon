@@ -44,8 +44,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTargetProgressionData, "Dungeon.TargetProgress
 bool FTargetProgressionData::RunTest(const FString&)
 {
 	using namespace TargetAssets;
-	auto* Placeholder = Load<UTexture2D>(TEXT("/Game/UI/Placeholders/T_Icon_PLACEHOLDER"));
-	TestNotNull(TEXT("explicit placeholder texture"), Placeholder);
 	for (int32 Depth = 1; Depth <= 7; ++Depth)
 	{
 		auto* Floor = Load<UFloorDefinition>(FString(Root) + FString::Printf(TEXT("DA_Floor_%d_Target"), Depth));
@@ -95,9 +93,13 @@ bool FTargetProgressionData::RunTest(const FString&)
 			for (const auto& Ability : Catalog->Abilities)
 			{
 				if (!TestNotNull(TEXT("catalog ability"), Ability.Ability.Ability.Get())) { continue; }
-				TestNotNull(TEXT("ability artwork or placeholder"), Ability.Ability.Ability->Icon.Get());
-				if (Ability.Ability.Ability->Icon == Placeholder)
-				{ TestTrue(TEXT("placeholder is labelled in tooltip"), Ability.Ability.Ability->Description.ToString().Contains(TEXT("ЗАГЛУШКА ИКОНКИ"))); }
+				const auto* Definition = Ability.Ability.Ability.Get();
+				const FString Id = Ability.AbilityId.ToString();
+				const bool bOriginal = Id == TEXT("ShieldBash") || Id == TEXT("Lunge") || Id == TEXT("Fireball");
+				const FString Folder = bOriginal ? TEXT("/Game/UI/") : TEXT("/Game/Art/Icons/");
+				TestEqual(TEXT("catalog icon"), GetPathNameSafe(Definition->Icon.Get()),
+					Folder + TEXT("T_Icon_") + Id + TEXT(".T_Icon_") + Id);
+				TestFalse(TEXT("no placeholder label"), Definition->Description.ToString().Contains(TEXT("ЗАГЛУШКА ИКОНКИ")));
 			}
 		}
 		TestEqual(TEXT("distinct classes"), Classes.Num(), 3);
@@ -107,6 +109,7 @@ bool FTargetProgressionData::RunTest(const FString&)
 		const bool Mage = FString(Kind) == TEXT("Mage"), Warrior = FString(Kind) == TEXT("Warrior");
 		auto* Monster = Load<UMonsterDefinition>(FString(Root) + TEXT("DA_Monster_Skeleton") + Kind + TEXT("_Target"));
 		if (!TestNotNull(TEXT("monster definition"), Monster)) { continue; }
+		TestEqual(TEXT("monster portrait"), GetNameSafe(Monster->Icon.Get()), FString(TEXT("T_Portrait_Skeleton_")) + Kind);
 		TestEqual(TEXT("monster HP"), Monster->MaxHealth, Mage ? 2 : Warrior ? 3 : 1);
 		TestEqual(TEXT("monster movement"), Monster->MovePoints, Mage || Warrior ? 2 : 3);
 		TestEqual(TEXT("monster XP"), Monster->ExperienceReward, Mage ? 2 : Warrior ? 3 : 1);

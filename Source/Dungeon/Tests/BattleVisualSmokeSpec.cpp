@@ -22,7 +22,7 @@
 #include "ShaderCompiler.h"
 #include "Units/HeroUnit.h"
 
-// Opt-in rendered smoke check: run in L_ScenarioPrototype -game -DungeonNoSave.
+// Opt-in rendered smoke check: run in L_Battle -game -DungeonNoSave.
 class FBattleVisualCapture : public IAutomationLatentCommand
 {
 public:
@@ -62,7 +62,7 @@ public:
 		}
 		if (Battle == nullptr || PC == nullptr || (Stage < 3 && !Battle->IsPlayerTurn()))
 		{
-			if (++Waits > 300) { Test->AddError(TEXT("PlayerTurn did not start")); return true; }
+			if (FPlatformTime::Seconds() - LastStep > 30.0) { Test->AddError(TEXT("PlayerTurn did not start")); return true; }
 			return false;
 		}
 		UBattleSelectionComponent* Selection = PC->GetSelection();
@@ -74,8 +74,8 @@ public:
 		}
 		else if (Stage == 1)
 		{
-			if (Battle->GetTurnNumber() < 2) { Battle->EndPlayerTurn(); return false; }
 			AHeroUnit* Hero = Battle->GetHeroes().Last(); Selection->SelectHeroFromCard(Hero); Selection->SelectAbility(0);
+			if (!Test->TestEqual(TEXT("ability aiming"), Selection->GetState(), ESelectionState::Aiming)) { return true; }
 			if (!Selection->GetCachedTargetable().IsEmpty())
 			{
 				FCursorTarget Target; Target.bOnGrid = true; Target.Tile = Selection->GetCachedTargetable().Last(); Selection->HandleHover(Target);
@@ -85,6 +85,7 @@ public:
 		else if (Stage == 2)
 		{
 			Selection->ClearSelection();
+			if (Battle->GetTurnNumber() < 2) { Battle->EndPlayerTurn(); return false; }
 			AHeroUnit* Hero = Battle->GetHeroes()[0];
 			if (!Battle->GetEvacuationState().EntranceTiles.Contains(Hero->GridPosition))
 			{
@@ -95,16 +96,31 @@ public:
 			Test->TestEqual(TEXT("confirmation"), Selection->GetState(), ESelectionState::ConfirmEvacuation);
 			Capture(TEXT("03-confirmation"));
 		}
-		else if (Stage >= 3 && Stage <= 5)
+		else if (Stage == 3)
 		{
 			Selection->ConfirmEvacuation(false);
+			Selection->ClearSelection();
+			Battle->EndPlayerTurn();
+		}
+		else if (Stage == 4)
+		{
+			if (!Battle->IsPlayerTurn())
+			{
+				if (FPlatformTime::Seconds() - LastStep > 30.0) { Test->AddError(TEXT("Wave timeout")); return true; }
+				return false;
+			}
+			Test->TestEqual(TEXT("second wave"), Battle->GetCurrentWave(), 2);
+			Capture(TEXT("03-wave"));
+		}
+		else if (Stage >= 5 && Stage <= 7)
+		{
 			UFloorDefinition* Control = LoadObject<UFloorDefinition>(nullptr, TEXT("/Game/Data/Scenarios/DA_Floor_Passage.DA_Floor_Passage"));
 			UFloorDefinition* Fixture = DuplicateObject<UFloorDefinition>(Control, GetTransientPackage());
 			Fixture->Battlefield = DuplicateObject<UBattlefieldConfig>(Control->Battlefield, GetTransientPackage());
 			Fixture->Battlefield->HeroPlacements.SetNum(1);
-			Fixture->Battlefield->HeroSpawnArea = Stage == 3 ? FGridArea{4, 0, 4, 8} : FGridArea{0, 0, 4, 8};
-			Fixture->Battlefield->MonsterSpawnArea = Stage == 3 ? FGridArea{0, 0, 4, 8} : FGridArea{4, 0, 4, 8};
-			Fixture->Battlefield->HeroPlacements[0].Position = Stage == 3 ? Fixture->ExitTiles[0] : Fixture->EntranceTiles[0];
+			Fixture->Battlefield->HeroSpawnArea = Stage == 5 ? FGridArea{4, 0, 4, 8} : FGridArea{0, 0, 4, 8};
+			Fixture->Battlefield->MonsterSpawnArea = Stage == 5 ? FGridArea{0, 0, 4, 8} : FGridArea{4, 0, 4, 8};
+			Fixture->Battlefield->HeroPlacements[0].Position = Stage == 5 ? Fixture->ExitTiles[0] : Fixture->EntranceTiles[0];
 			Fixture->Scenario = NewObject<UScenarioDefinition>(); Fixture->Scenario->Type = EScenarioType::ProtectSource;
 			Fixture->Scenario->ProtectedObjectId = 2; Fixture->Scenario->MainObjective = FText::FromString(TEXT("Защитить источник"));
 			Fixture->Objects.Reset(); FObjectiveObjectDefinition Source; Source.ObjectId = 2;
@@ -118,21 +134,21 @@ public:
 				|| !Expedition->StartExpedition({Initial.Heroes[0].HeroId}, *GetDefault<UExpeditionDefinition>(), Error)
 				|| !Expedition->StartFloor(*Battle, Fixture, Battle->GetGrid(), Error)) { Test->AddError(Error); return true; }
 			AHeroUnit* Hero = Battle->GetHeroes()[0];
-			if (Stage == 5)
+			if (Stage == 7)
 			{
 				// Visual fixture for the death result; no save or production action is emitted.
 				Hero->SetHealth(0); Hero->MarkDead(); Battle->CheckBattleEnd();
 			}
 			else
 			{
-				if (Stage == 3) { for (int32 Round = 0; Round < 5; ++Round) { Battle->EndPlayerTurn(); } }
+				if (Stage == 5) { for (int32 Round = 0; Round < 5; ++Round) { Battle->EndPlayerTurn(); } }
 				UEvacuateAction* Evacuate = NewObject<UEvacuateAction>(); Evacuate->Unit = Hero;
-				Evacuate->Direction = Stage == 3 ? EEvacuationDirection::Forward : EEvacuationDirection::Entrance;
+				Evacuate->Direction = Stage == 5 ? EEvacuationDirection::Forward : EEvacuationDirection::Entrance;
 				Evacuate->bConfirmDirection = true; Battle->BuildEvacuationConfirmation(Hero, Evacuate->Direction, Evacuate->Confirmation);
 				Test->TestEqual(TEXT("evacuation"), Battle->TryExecute(Evacuate), EBattleActionResult::Success);
 			}
 			Test->TestEqual(TEXT("finished result"), Battle->GetCurrentPhase(), EBattlePhase::Finished);
-			Capture(Stage == 3 ? TEXT("04-victory") : Stage == 4 ? TEXT("05-retreat") : TEXT("06-defeat"));
+			Capture(Stage == 5 ? TEXT("04-victory") : Stage == 6 ? TEXT("05-retreat") : TEXT("06-defeat"));
 		}
 		else { PC->SetActorTickEnabled(true); return true; }
 		++Stage; LastStep = FPlatformTime::Seconds(); return false;
@@ -153,7 +169,7 @@ private:
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBattleVisualSmoke, "Dungeon.UI.VisualSmoke", EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
 bool FBattleVisualSmoke::RunTest(const FString& Parameters)
 {
-	if (!GEngine->GameViewport || !FApp::CanEverRender()) { AddError(TEXT("Rendered check requires L_ScenarioPrototype -game and a rendering viewport.")); return false; }
+	if (!GEngine->GameViewport || !FApp::CanEverRender()) { AddError(TEXT("Rendered check requires L_Battle -game and a rendering viewport.")); return false; }
 	ADD_LATENT_AUTOMATION_COMMAND(FBattleVisualCapture(this));
 	return true;
 }

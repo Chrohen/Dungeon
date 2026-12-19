@@ -71,7 +71,11 @@ void UGridHighlightComponent::SetLayerTiles(EGridHighlightLayer Layer, const TAr
 	const float PlaneSize = static_cast<float>(PlaneMesh->GetBoundingBox().GetSize().X);
 	const float TileScale = PlaneSize > 0.f ? Grid->GetTileSize() / PlaneSize : 1.f;
 	const FQuat Rotation = Grid->GetActorQuat();
-	const FVector Scale = Grid->GetActorScale3D() * TileScale;
+	// Keep the 5% mortar gap visible between adjacent fills. Frames still span the full tile.
+	const bool bFill = Layer == EGridHighlightLayer::Reachable || Layer == EGridHighlightLayer::Targetable
+		|| Layer == EGridHighlightLayer::AreaCenter || Layer == EGridHighlightLayer::AreaEdge;
+	const float Coverage = bFill ? .95f : 1.f;
+	const FVector Scale = Grid->GetActorScale3D() * TileScale * FVector(Coverage, Coverage, 1);
 	const float LayerHeight = HeightOffset + GetLayerIndex(Layer) * LayerHeightStep;
 
 	UMaterialInterface* Material = GetLayerMaterial(Layer);

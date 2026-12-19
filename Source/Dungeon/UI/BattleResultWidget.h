@@ -54,6 +54,9 @@ private:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> RewardsText;
 
+	UPROPERTY(Transient)
+	TObjectPtr<class UHorizontalBox> Portraits;
+
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> PrimaryButton;
 

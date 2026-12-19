@@ -18,6 +18,9 @@ class DUNGEON_API UHeroCardWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	UHeroCardWidget(const FObjectInitializer& Initializer);
+	static void SetResourceIcons(UImage& Move, UImage& Action);
+
 	// Привязывает карточку к герою и обновляет её
 	void SetHero(AHeroUnit* InHero);
 
@@ -41,6 +44,12 @@ protected:
 	virtual void NativeOnInitialized() override;
 
 private:
+	UPROPERTY()
+	TObjectPtr<UTexture2D> MoveIcon;
+
+	UPROPERTY()
+	TObjectPtr<UTexture2D> ActionIcon;
+
 	UFUNCTION()
 	void OnSelectClicked();
 
@@ -56,11 +65,11 @@ private:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UHealthPipsWidget> Pips;
 
-	// Значок сапога
+	// Перемещение
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UImage> MoveMark;
 
-	// Значок меча
+	// Общее действие
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UImage> AbilityMark;
 

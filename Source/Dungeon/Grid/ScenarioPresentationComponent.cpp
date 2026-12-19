@@ -1,15 +1,26 @@
 #include "Grid/ScenarioPresentationComponent.h"
 #include "Battle/BattleSubsystem.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Data/MonsterDefinition.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Grid/BattleOverlayComponent.h"
 #include "Grid/DungeonGridActor.h"
 #include "Grid/GridHighlightComponent.h"
 #include "Objectives/ObjectiveObject.h"
 #include "UI/BattleWorldLabelWidget.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "UObject/ConstructorHelpers.h"
 
-UScenarioPresentationComponent::UScenarioPresentationComponent() { PrimaryComponentTick.bCanEverTick = false; }
+UScenarioPresentationComponent::UScenarioPresentationComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Stone(TEXT("/Engine/BasicShapes/BasicShapeMaterial"));
+	MarkerShape = Cube.Object;
+	MarkerMaterial = Stone.Object;
+}
 
 void UScenarioPresentationComponent::BeginPlay()
 {
@@ -42,6 +53,10 @@ void UScenarioPresentationComponent::EndPlay(const EEndPlayReason::Type Reason)
 	CastChecked<ADungeonGridActor>(GetOwner())->GetOverlay()->OnPresentationChanged.RemoveAll(this);
 	for (const auto& Pair : Objects) { if (IsValid(Pair.Value)) { Pair.Value->Destroy(); } }
 	Objects.Reset(); Battle.Reset();
+	for (const auto& Marker : MarkerModels) { Marker->DestroyComponent(); }
+	for (const auto& Marker : Markers) { Marker->DestroyComponent(); }
+	MarkerModels.Reset();
+	Markers.Reset();
 	Super::EndPlay(Reason);
 }
 
@@ -81,6 +96,7 @@ void UScenarioPresentationComponent::Refresh()
 		if (!Ids.Contains(It.Key())) { if (IsValid(It.Value())) { It.Value()->Destroy(); } It.RemoveCurrent(); }
 	}
 	RefreshObjectLabels();
+	Grid->RefreshStoneAccents(*Battle);
 	const FEvacuationState& Evac = Battle->GetEvacuationState();
 	UGridHighlightComponent* Highlight = Grid->GetHighlight();
 	Highlight->SetLayerTiles(EGridHighlightLayer::Entrance, Evac.EntranceTiles);
@@ -90,11 +106,11 @@ void UScenarioPresentationComponent::Refresh()
 	const bool bExit = Battle->GetScenario().bForwardExitOpen && Evac.Direction != EEvacuationDirection::Entrance;
 	for (FIntPoint Tile : Evac.EntranceTiles)
 	{
-		AddMarker(Index++, Tile, FText::FromString(bEntrance ? TEXT("ВХОД • отход") : TEXT("ВХОД • закрыт")), FLinearColor(.3f, .8f, 1.f));
+		AddMarker(Index++, Tile, EMarker::Entrance, bEntrance, FText::FromString(bEntrance ? TEXT("ВХОД • отход") : TEXT("ВХОД • закрыт")), FLinearColor(.3f, .8f, 1.f));
 	}
 	for (FIntPoint Tile : Evac.ExitTiles)
 	{
-		AddMarker(Index++, Tile, FText::FromString(bExit ? TEXT("ВЫХОД • вперёд") : TEXT("ВЫХОД • закрыт")), bExit ? FLinearColor::Green : FLinearColor(.6f, .6f, .6f));
+		AddMarker(Index++, Tile, EMarker::Exit, bExit, FText::FromString(bExit ? TEXT("ВЫХОД • вперёд") : TEXT("ВЫХОД • закрыт")), bExit ? FLinearColor(.35f, 1.f, .68f) : FLinearColor(.78f, .70f, .58f));
 	}
 	TArray<FIntPoint> Warnings;
 	if (!Battle->IsBattleOver())
@@ -103,15 +119,19 @@ void UScenarioPresentationComponent::Refresh()
 		{
 			if (!Spawn.bHasAssignedTile) { continue; }
 			Warnings.Add(Spawn.AssignedTile);
-			AddMarker(Index++, Spawn.AssignedTile, FText::FromString(FString::Printf(TEXT("! %s #%d\nКонец раунда %d"),
+			AddMarker(Index++, Spawn.AssignedTile, EMarker::Spawn, false, FText::FromString(FString::Printf(TEXT("! %s #%d\nКонец раунда %d"),
 				Spawn.Monster ? *Spawn.Monster->DisplayName.ToString() : TEXT("Монстр"), Spawn.SpawnId, Battle->GetTurnNumber())), FLinearColor(1.f, .6f, .2f));
 		}
 	}
 	Highlight->SetLayerTiles(EGridHighlightLayer::SpawnWarning, Warnings);
-	for (; Index < Markers.Num(); ++Index) { Markers[Index]->SetVisibility(false); }
+	for (; Index < Markers.Num(); ++Index)
+	{
+		Markers[Index]->SetVisibility(false);
+		MarkerModels[Index]->SetVisibility(false);
+	}
 }
 
-void UScenarioPresentationComponent::AddMarker(int32 Index, FIntPoint Tile, const FText& Text, FLinearColor Color)
+void UScenarioPresentationComponent::AddMarker(int32 Index, FIntPoint Tile, EMarker Kind, bool bOpen, const FText& Text, FLinearColor Color)
 {
 	if (!Markers.IsValidIndex(Index))
 	{
@@ -119,9 +139,50 @@ void UScenarioPresentationComponent::AddMarker(int32 Index, FIntPoint Tile, cons
 		Marker->SetupAttachment(this); Marker->SetWidgetSpace(EWidgetSpace::Screen);
 		Marker->SetDrawAtDesiredSize(true); Marker->SetWidgetClass(UBattleWorldLabelWidget::StaticClass());
 		Marker->SetCollisionEnabled(ECollisionEnabled::NoCollision); Marker->RegisterComponent(); Markers.Add(Marker);
+		auto* Model = NewObject<UInstancedStaticMeshComponent>(GetOwner(), NAME_None, RF_Transient);
+		Model->SetupAttachment(this);
+		Model->SetStaticMesh(MarkerShape);
+		Model->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Model->SetGenerateOverlapEvents(false);
+		Model->SetCanEverAffectNavigation(false);
+		Model->SetCastShadow(false);
+		Model->CreateDynamicMaterialInstance(0, MarkerMaterial);
+		Model->RegisterComponent();
+		MarkerModels.Add(Model);
+	}
+	const auto* Grid = CastChecked<ADungeonGridActor>(GetOwner());
+	const FVector Cell = Grid->GridToWorld(Tile);
+	const double Unit = Grid->GetTileSize() / 100.;
+	auto* Model = MarkerModels[Index].Get();
+	Model->ClearInstances();
+	Model->SetWorldLocation(Cell);
+	Model->SetVisibility(true);
+	CastChecked<UMaterialInstanceDynamic>(Model->GetMaterial(0))->SetVectorParameterValue(TEXT("Color"), Color * .3f);
+	auto Inlay = [&](FVector Offset, FVector Size, double Yaw = 0.)
+	{
+		Model->AddInstance(FTransform(FRotator(0, Yaw, 0), Cell + Offset * Unit, Size * (Unit / 100.)), true);
+	};
+	// Inlays leave the centre available to units and preserve the separate highlight layers.
+	if (Kind == EMarker::Spawn)
+	{
+		for (double X : {21., 34.})
+		{
+			Inlay({X, -6, 3}, {17, 4, 2}, 45.);
+			Inlay({X, 6, 3}, {17, 4, 2}, -45.);
+		}
+	}
+	else
+	{
+		const double Side = Kind == EMarker::Entrance ? -1. : 1.;
+		for (double Y : {-28., 28.})
+		{
+			Inlay({Side * 34, Y, 3}, {20, 7, 4});
+			Inlay({Side * 26, Y * .8, 3}, {5, 12, 4});
+		}
+		if (!bOpen) { Inlay({Side * 35, 0, 3}, {5, 49, 4}); }
 	}
 	UWidgetComponent* Marker = Markers[Index];
-	Marker->SetWorldLocation(CastChecked<ADungeonGridActor>(GetOwner())->GridToWorld(Tile) + FVector(0, 0, 8.f));
+	Marker->SetWorldLocation(Cell + FVector(0, 0, 8.f));
 	Marker->SetVisibility(true); Marker->InitWidget();
 	if (auto* Widget = Cast<UBattleWorldLabelWidget>(Marker->GetUserWidgetObject())) { Widget->SetLabel(Text, Color); }
 }

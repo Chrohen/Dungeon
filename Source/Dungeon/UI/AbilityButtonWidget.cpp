@@ -119,6 +119,10 @@ void UAbilityButtonWidget::Refresh()
 void UAbilityButtonWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	// Preserve square artwork inside the square HUD button in both states.
+	FButtonStyle Style = Button->GetStyle();
+	Style.SetNormalPadding(FMargin(2)).SetPressedPadding(FMargin(2));
+	Button->SetStyle(Style);
 
 	Button->OnClicked.AddUniqueDynamic(this, &UAbilityButtonWidget::OnButtonClicked);
 }

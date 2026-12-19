@@ -6,6 +6,7 @@
 #include "Data/UnitDefinition.h"
 #include "Input/BattleSelectionComponent.h"
 #include "UI/AbilityButtonWidget.h"
+#include "UI/HeroCardWidget.h"
 #include "UI/HealthPipsWidget.h"
 #include "UI/UIUtils.h"
 #include "Units/HeroUnit.h"
@@ -14,6 +15,7 @@
 void UHeroPanelWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	UHeroCardWidget::SetResourceIcons(*MoveMark, *AbilityMark);
 
 	UBattleSubsystem* Battle = DungeonUI::GetBattle(*this);
 	if (Battle != nullptr)

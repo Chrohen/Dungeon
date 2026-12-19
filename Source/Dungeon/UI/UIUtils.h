@@ -5,6 +5,8 @@
 class UBattleSelectionComponent;
 class UBattleSubsystem;
 class UImage;
+class UWidgetTree;
+class UHorizontalBox;
 class UTexture2D;
 class UUserWidget;
 
@@ -22,4 +24,5 @@ namespace DungeonUI
 
 	// Показывает текстуру в UImage. Без текстуры (иконки пока временные) картинка скрыта, но место сохраняется
 	void SetIcon(UImage* Image, UTexture2D* Texture);
+	void AddPortrait(UWidgetTree& Tree, UHorizontalBox& Row, UTexture2D* Texture, float Size, bool bFallen = false);
 }

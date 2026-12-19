@@ -4,6 +4,7 @@
 #include "Battle/BattleSubsystem.h"
 #include "Expedition/ExpeditionSubsystem.h"
 #include "Data/FloorDefinition.h"
+#include "Data/UnitDefinition.h"
 #include "Data/ScenarioDefinition.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -33,6 +34,8 @@ void UBattleResultWidget::NativeOnInitialized()
 	TitleText->SetWrapTextAt(640.f); TitleText->SetMargin(FMargin(0, 0, 0, 16.f)); Box->AddChildToVerticalBox(TitleText);
 	USizeBox* Size = WidgetTree->ConstructWidget<USizeBox>(); Size->SetWidthOverride(660.f); Size->SetHeightOverride(360.f); Box->AddChildToVerticalBox(Size);
 	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(); Size->SetContent(Scroll);
+	Portraits = WidgetTree->ConstructWidget<UHorizontalBox>();
+	Scroll->AddChild(Portraits);
 	RewardsText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("RewardsText"));
 	RewardsText->SetWrapTextAt(630.f); FSlateFontInfo Font = RewardsText->GetFont(); Font.Size = 16; RewardsText->SetFont(Font); Scroll->AddChild(RewardsText);
 	UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>(); Box->AddChildToVerticalBox(Buttons);
@@ -139,6 +142,7 @@ void UBattleResultWidget::ShowScreen(EBattleResultScreen NewScreen)
 		UHeroProgressionWidget::CloseForPlayer(GetOwningPlayer());
 	}
 	Screen = NewScreen;
+	Portraits->ClearChildren();
 	ProgressionButton->SetVisibility(FrozenResult.IsCommitted() && FrozenResult.IsMainRewardEligible() && TransitionRequest == EFloorTransitionRequest::None && Screen != EBattleResultScreen::None ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	if (Screen == EBattleResultScreen::None)
 	{
@@ -193,6 +197,15 @@ void UBattleResultWidget::ShowScreen(EBattleResultScreen NewScreen)
 			FString Summary = MakeFloorSummary(FrozenResult).ToString();
 			if (Expedition != nullptr)
 			{
+				for (const FFloorHeroResult& Hero : FrozenResult.GetHeroes())
+				{
+					const FHeroRecord* Record = Expedition->FindHero(Hero.HeroId);
+					const UUnitDefinition* Def = Record ? Record->Definition.LoadSynchronous() : nullptr;
+					if (Def)
+					{
+						DungeonUI::AddPortrait(*WidgetTree, *Portraits, Def->Icon, 60.f, Hero.Presence == EHeroBattlePresence::Dead);
+					}
+				}
 				const FExpeditionState& E = Expedition->GetExpedition();
 				Summary += FText::Format(NSLOCTEXT("BattleResult", "ExpeditionResources", "\n\nЦель: {0}\nДобыча экспедиции: {1} золота. Золото города: {2}.\nРеликвия: {3}"),
 					E.Goal, FText::AsNumber(E.LootGold), FText::AsNumber(Expedition->GetTownGold()),

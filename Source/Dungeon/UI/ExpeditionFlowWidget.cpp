@@ -1,4 +1,5 @@
 #include "UI/ExpeditionFlowWidget.h"
+#include "UI/UIUtils.h"
 #include "UI/HeroProgressionWidget.h"
 #include "UI/AbilityButtonWidget.h"
 #include "Blueprint/WidgetTree.h"
@@ -92,12 +93,20 @@ UVerticalBox* UExpeditionFlowWidget::Panel(UPanelWidget* Parent)
 }
 
 UExpeditionChoiceButton* UExpeditionFlowWidget::Button(UPanelWidget* Parent, const FString& Caption,
-	EExpeditionUIAction Action, bool bEnabled, const FString& Reason)
+	EExpeditionUIAction Action, bool bEnabled, const FString& Reason, const UUnitDefinition* Portrait)
 {
 	UExpeditionChoiceButton* B = WidgetTree->ConstructWidget<UExpeditionChoiceButton>();
 	B->OwnerPanel = this; B->Action = Action; B->SetIsEnabled(bEnabled && !bProcessing);
 	B->SetBackgroundColor(FLinearColor(.3f, .3f, .3f)); B->SetToolTipText(FText::FromString(Reason));
-	Text(B, Caption); B->OnClicked.AddDynamic(B, &UExpeditionChoiceButton::Choose); Parent->AddChild(B); return B;
+	UTextBlock* Label = Text(B, Caption);
+	if (Portrait && Portrait->Icon)
+	{
+		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+		B->SetContent(Row);
+		DungeonUI::AddPortrait(*WidgetTree, *Row, Portrait->Icon, Action == EExpeditionUIAction::Hire ? 36.f : 56.f);
+		Row->AddChildToHorizontalBox(Label)->SetVerticalAlignment(VAlign_Center);
+	}
+	B->OnClicked.AddDynamic(B, &UExpeditionChoiceButton::Choose); Parent->AddChild(B); return B;
 }
 
 void UExpeditionFlowWidget::ShowTown() { Show(true); }
@@ -134,9 +143,9 @@ void UExpeditionFlowWidget::HeroCard(UPanelWidget* Parent, const FGuid& Id)
 	Frame->SetBrushColor(Id == InspectedHeroId ? FLinearColor(.85f, .85f, .85f) : FLinearColor(.16f, .16f, .16f));
 	Parent->AddChild(Frame);
 	const FString Points = H->UnspentPoints > 0 ? FString::Printf(TEXT(" • Очки: %d"), H->UnspentPoints) : FString();
-	UExpeditionChoiceButton* Card = Button(Frame, FString::Printf(TEXT("[ %s ]  %s\n%s • Уровень %d\nHP: %d/%d%s"),
-		Def ? *Def->DisplayName.ToString().Left(1) : TEXT("?"), *H->Name.ToString(),
-		Def ? *Def->DisplayName.ToString() : TEXT("Класс недоступен"), H->Level, H->Health, H->MaxHealth, *Points), EExpeditionUIAction::Inspect);
+	UExpeditionChoiceButton* Card = Button(Frame, FString::Printf(TEXT("%s\n%s • Уровень %d\nHP: %d/%d%s"),
+		*H->Name.ToString(), Def ? *Def->DisplayName.ToString() : TEXT("Класс недоступен"), H->Level, H->Health, H->MaxHealth, *Points),
+		EExpeditionUIAction::Inspect, true, FString(), Def);
 	Card->HeroId = Id;
 }
 
@@ -212,7 +221,7 @@ void UExpeditionFlowWidget::BuildTown()
 		UUnitDefinition* Def = State.HireCatalog.IsValidIndex(Index) ? State.HireCatalog[Index].LoadSynchronous() : nullptr;
 		const FString Reason = E->GetHireUnavailableReason(Def);
 		UExpeditionChoiceButton* Hire = Button(Right, TEXT("Нанять: ") + (Def ? Def->DisplayName.ToString() : TEXT("Класс не назначен")),
-			EExpeditionUIAction::Hire, Reason.IsEmpty() && !bConfirmingDeparture, Reason); Hire->HireClass = Def;
+			EExpeditionUIAction::Hire, Reason.IsEmpty() && !bConfirmingDeparture, Reason, Def); Hire->HireClass = Def;
 		if (!Reason.IsEmpty()) { Text(Right, Reason, 14); }
 	}
 	if (!HireError.IsEmpty()) { Text(Right, HireError); }

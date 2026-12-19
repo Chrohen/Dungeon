@@ -11,6 +11,8 @@ class ADungeonGridActor;
 class UBattleSubsystem;
 class UMaterialInterface;
 class UStaticMesh;
+class UBoxComponent;
+class UMaterialInstanceDynamic;
 
 // Read-only representation. The battle subsystem owns HP and occupancy.
 UCLASS(Blueprintable)
@@ -25,6 +27,14 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UWidgetComponent> HealthLabel;
 private:
 	int32 ObjectId = INDEX_NONE;
-	UPROPERTY() TMap<EObjectiveObjectType, TObjectPtr<UMaterialInterface>> Materials;
-	UPROPERTY() TMap<EObjectiveObjectType, TObjectPtr<UStaticMesh>> Shapes;
+	enum class EForm : uint8 { Closed, Active, Damaged, Open, Destroyed };
+	void UpdateModel(EObjectiveObjectType Type, EForm Form);
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UBoxComponent> PickBounds;
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Parts;
+	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> Finishes;
+	UPROPERTY() TObjectPtr<UMaterialInterface> BaseMaterial;
+	UPROPERTY() TObjectPtr<UStaticMesh> CubeShape;
+	UPROPERTY() TObjectPtr<UStaticMesh> CylinderShape;
+	EObjectiveObjectType ShownType = EObjectiveObjectType::Seal;
+	TOptional<EForm> ShownForm;
 };
