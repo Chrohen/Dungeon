@@ -52,12 +52,26 @@ EBattleActionResult UMoveAction::CanExecute(const UBattleSubsystem& Battle) cons
 void UMoveAction::Execute(UBattleSubsystem& Battle)
 {
 	const FIntPoint From = Unit->GridPosition;
+	// Capture the validated walk before occupancy changes. Forced moves have no walk path.
+	const auto* Grid = Battle.GetGrid();
+	FPathQuery Query;
+	Query.Origin = From;
+	Query.Team = Unit->Team;
+	Query.MovePoints = Unit->GetMovePoints();
+	TArray<FIntPoint> Steps;
+	TArray<FVector> Points;
+	if (Grid && FGridPathfinder::BuildPath(FGridPathfinder::ComputeReachable(Grid->GetModel(), Query), Target, Steps))
+	{
+		Points.Add(Grid->GridToWorld(From));
+		for (FIntPoint Step : Steps) Points.Add(Grid->GridToWorld(Step));
+	}
 	if (!Battle.MoveUnitInternal(Unit, Target))
 	{
 		UE_LOG(LogDungeonBattle, Error, TEXT("UMoveAction::Execute: MoveUnitInternal failed after a successful CanExecute."));
 		return;
 	}
 	Unit->MarkMoved();
+	Unit->PlayPath(MoveTemp(Points));
 	Battle.OnUnitMoved.Broadcast(Unit, From, Target);
 	Battle.OnUnitChanged.Broadcast(Unit);
 	// Перемещение могло перекрыть снаряд или сдвинуть цель намерения

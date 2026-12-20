@@ -3,6 +3,11 @@
 #include "Abilities/AbilityRules.h"
 #include "Battle/BattleSubsystem.h"
 #include "Battle/InteractAction.h"
+#include "Battle/EvacuateAction.h"
+#include "Grid/DungeonGridActor.h"
+#include "Grid/ScenarioPresentationComponent.h"
+#include "Objectives/ObjectiveObject.h"
+#include "Save/DungeonSaveGame.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Data/BattlefieldConfig.h"
 #include "Data/ExpeditionDefinition.h"
@@ -32,10 +37,22 @@ public:
 	{
 		const double Now = FPlatformTime::Seconds();
 		if (Now - Start > 150) { Test.AddError(TEXT("Scenario capture timed out")); return true; }
+		auto* Current = GEngine->GameViewport->GetWorld()->GetSubsystem<UBattleSubsystem>();
+		if (WaveCount != INDEX_NONE && Current->GetGrid()->GetScenarioPresentation()->GetCueCount() > WaveCount)
+		{
+			WaveCount = INDEX_NONE;
+			Capture(TEXT("arrival"));
+		}
 		if (Now < Next || (GShaderCompilingManager && GShaderCompilingManager->IsCompiling())) { return false; }
 		Next = Now + 1.5;
 		if (!Pending.IsEmpty())
 		{
+			if (bMotion)
+			{
+				FScreenshotRequest::RequestScreenshot(Pending.Replace(TEXT("ART-06"), TEXT("ANIM-04")), true, false);
+				bMotion = false;
+				return false;
+			}
 			FScreenshotRequest::RequestScreenshot(Pending, true, false);
 			Pending.Reset();
 			return false;
@@ -62,45 +79,97 @@ public:
 			return false;
 		}
 
+		auto* View = Battle.GetGrid()->GetScenarioPresentation();
+		auto Count = [&]()
+		{
+			int32 Total = View->GetCueCount();
+			for (const auto& State : Battle.GetObjects()) { Total += View->FindObject(State.ObjectId)->GetTransitionCount(); }
+			return Total;
+		};
+		const int32 Before = Count();
 		switch (Stage++)
 		{
 		case 0:
 			Capture(TEXT("route"));
 			break;
 		case 1:
+			WaveCount = View->GetCueCount();
+			Battle.EndPlayerTurn();
+			break;
+		case 2:
+			if (!Test.TestEqual(TEXT("arrival captured"), WaveCount, INDEX_NONE)) return true;
 			if (!StartFixture(Battle, Expedition, false)) { return true; }
 			Capture(TEXT("closed-cache"));
 			break;
-		case 2:
+		case 3:
 			{
 				const auto& Seals = Battle.GetScenario().SealIds;
 				if (!Interact(Battle, 0, Seals[0]) || !Interact(Battle, 1, Seals[1])
 					|| !Interact(Battle, 2, Battle.GetCacheState().ObjectId)) { return true; }
+				View->Refresh();
+				Test.TestEqual(TEXT("two seals and cache once"), Count() - Before, 3);
 				Capture(TEXT("active"));
 			}
 			break;
-		case 3:
+		case 4:
 			Battle.EndPlayerTurn();
 			Battle.EndPlayerTurn();
 			if (!Test.TestTrue(TEXT("forward exit opened"), Battle.GetScenario().bForwardExitOpen)) { return true; }
+			Test.TestEqual(TEXT("mechanism and exits once"), Count() - Before, 1 + Battle.GetEvacuationState().ExitTiles.Num());
 			Capture(TEXT("open"));
 			break;
-		case 4:
+		case 5:
+		case 6:
+			{
+				FString Error;
+				auto* Save = NewObject<UDungeonSaveGame>();
+				if (!Battle.CaptureSave(*Save, Error)) { Test.AddError(Error); return true; }
+				if (Stage == 6)
+				{
+					// Change the displayed pose before loading the open passage.
+					if (!StartFixture(Battle, Expedition, false)) { return true; }
+					for (auto& Unit : Save->Units)
+						if (Unit.UnitId == Battle.GetHeroes()[0]->UnitId) Unit.GridPosition = Save->Evacuation.ExitTiles[0];
+				}
+				for (int32 I = 0; I < 2; ++I)
+				{
+					if (!Battle.RestoreSave(*Save, Battle.GetGrid(), Error)) { Test.AddError(Error); return true; }
+					Test.TestEqual(TEXT("zero replays"), Count() - Before, 0);
+				}
+				if (Stage == 7)
+				{
+					Capture(TEXT("restored"));
+					break;
+				}
+				auto* Action = NewObject<UEvacuateAction>();
+				Action->Unit = Battle.GetHeroes()[0];
+				Action->Direction = EEvacuationDirection::Forward;
+				Action->bConfirmDirection = true;
+				Battle.BuildEvacuationConfirmation(Action->Unit, Action->Direction, Action->Confirmation);
+				if (!Test.TestEqual(TEXT("leave"), Battle.TryExecute(Action), EBattleActionResult::Success)) return true;
+				Battle.OnHeroEvacuated.Broadcast(CastChecked<AHeroUnit>(Action->Unit.Get()));
+				Test.TestEqual(TEXT("one departure"), Count() - Before, 1);
+				Capture(TEXT("departure"));
+			}
+			break;
+		case 7:
 			if (!StartFixture(Battle, Expedition, false) || !Strike(Battle)) { return true; }
 			Test.TestEqual(TEXT("mechanism damaged"), Battle.FindObjectById(2)->Health, 3);
+			Test.TestEqual(TEXT("one hit"), Count() - Before, 1);
 			Capture(TEXT("damaged"));
 			break;
-		case 5:
+		case 8:
 			if (!Strike(Battle)) { return true; }
 			Test.TestTrue(TEXT("mechanism destroyed"), Battle.FindObjectById(2)->bDestroyed);
 			Test.TestFalse(TEXT("forward exit remains closed"), Battle.GetScenario().bForwardExitOpen);
+			Test.TestEqual(TEXT("one collapse"), Count() - Before, 1);
 			Capture(TEXT("destroyed"));
 			break;
-		case 6:
+		case 9:
 			if (!StartFixture(Battle, Expedition, true)) { return true; }
 			Capture(TEXT("source"));
 			break;
-		case 7:
+		case 10:
 			for (int32 Round = 0; Round < Battle.GetScenario().ProtectionIntentPhases; ++Round) { Battle.EndPlayerTurn(); }
 			Test.TestTrue(TEXT("source protected"), Battle.GetScenario().State == EObjectiveState::Completed);
 			Capture(TEXT("source-protected"));
@@ -172,6 +241,8 @@ private:
 
 	void Capture(const TCHAR* Name)
 	{
+		bMotion = true;
+		Next = FPlatformTime::Seconds() + .19;
 		FVector2D Size;
 		GEngine->GameViewport->GetViewportSize(Size);
 		Pending = FPaths::ProjectSavedDir() / TEXT("Screenshots/ART-06")
@@ -184,6 +255,8 @@ private:
 	TWeakObjectPtr<ADungeonUnit> Striker;
 	double Start = FPlatformTime::Seconds(), Next = 0;
 	int32 Stage = 0;
+	bool bMotion = false;
+	int32 WaveCount = INDEX_NONE;
 	bool bCapturedWave = false;
 	FString Pending;
 };

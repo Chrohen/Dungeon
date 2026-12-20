@@ -43,6 +43,7 @@ public:
 		}
 		if (Stage == 6)
 		{
+			Test->TestTrue(TEXT("Hidden after death clip"), Defeated.IsValid() && Defeated->IsHidden());
 			const FString Path = FPaths::ProjectSavedDir() / TEXT("Screenshots/ART-05/wave");
 			FImage Frame;
 			if (!Test->TestTrue(TEXT("Wave capture"), FImageUtils::LoadImage(*(Path + TEXT(".png")), Frame)
@@ -108,7 +109,8 @@ public:
 			if (Stage == 5)
 			{
 				Battle->ExecuteAbilityInternal(Hero, 0, Shot);
-				Test->TestTrue(TEXT("Death"), Enemy->IsHidden() && !Battle->GetGrid()->GetModel().IsOccupied(Tile));
+				Test->TestTrue(TEXT("Death"), !Enemy->IsAlive() && !Battle->GetGrid()->GetModel().IsOccupied(Tile));
+				Defeated = Enemy;
 			}
 		}
 		FVector2D Screen;
@@ -138,6 +140,7 @@ public:
 	}
 private:
 	FAutomationTestBase* Test;
+	TWeakObjectPtr<AMonsterUnit> Defeated;
 	double Start = FPlatformTime::Seconds(), Next = 0;
 	int32 Stage = 0;
 	FString Pending;

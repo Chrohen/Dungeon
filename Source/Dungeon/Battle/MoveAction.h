@@ -6,7 +6,7 @@
 
 class ADungeonUnit;
 
-// Перемещение героя в PlayerTurn или монстра в MonstersMove на клетку. //CURRENT-STAGE: юнит телепортируется
+// Перемещение героя в PlayerTurn или монстра в MonstersMove на клетку.
 UCLASS()
 class DUNGEON_API UMoveAction : public UBattleAction
 {

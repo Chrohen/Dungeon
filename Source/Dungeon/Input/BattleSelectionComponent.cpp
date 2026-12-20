@@ -197,6 +197,13 @@ void UBattleSelectionComponent::HandleConfirm(const FCursorTarget& Target)
 
 void UBattleSelectionComponent::HandleCancel()
 {
+	if (const auto* Battle = GetBattle())
+	{
+		for (auto Unit : Battle->GetUnits())
+		{
+			if (auto* Hero = Cast<AHeroUnit>(Unit)) Hero->SkipAbilityContact();
+		}
+	}
 	FNotifyScope Scope(*this);
 	if (!ValidateSelection())
 	{

@@ -14,7 +14,8 @@
 
 AObjectiveObject::AObjectiveObject()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 	PickBounds = CreateDefaultSubobject<UBoxComponent>(TEXT("PickBounds"));
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("CellOrigin")));
 	PickBounds->SetupAttachment(GetRootComponent());
@@ -53,7 +54,6 @@ AObjectiveObject::AObjectiveObject()
 void AObjectiveObject::Refresh(const FObjectiveObjectState& State, const ADungeonGridActor& Grid, const UBattleSubsystem& Battle)
 {
 	ObjectId = State.ObjectId;
-	const bool bCache = State.Type == EObjectiveObjectType::Cache;
 	const FScenarioState& Scenario = Battle.GetScenario();
 	const bool bCompleted = State.IsDestructible() && Scenario.ProtectedObjectId == ObjectId
 		&& Scenario.State == EObjectiveState::Completed;
@@ -66,10 +66,38 @@ void AObjectiveObject::Refresh(const FObjectiveObjectState& State, const ADungeo
 	SetActorLocation(Grid.GridToWorld(State.Position));
 	SetActorScale3D(FVector(Grid.GetTileSize() / 100.f));
 	SetActorEnableCollision(!State.bDestroyed);
-	if (ShownType != State.Type || !ShownForm.IsSet() || ShownForm.GetValue() != Form)
+	// A lethal hit announces zero HP before the destruction event in the same frame.
+	const bool bHit = State.Health > 0 && State.Health < PreviousHealth;
+	PreviousHealth = State.Health;
+	if (ShownType != State.Type || !ShownForm.IsSet())
 	{
+		ResetPose();
 		UpdateModel(State.Type, Form);
 	}
+	else if (Form != ShownForm.GetValue() || bHit)
+	{
+		Motion.Reset();
+		for (const auto& Part : Parts) { Motion.Add(FMotion{Part->GetRelativeTransform(), FTransform::Identity}); }
+		UpdateModel(State.Type, Form);
+		for (int32 I = 0; I < Parts.Num(); ++I)
+		{
+			Motion[I].To = Parts[I]->GetRelativeTransform();
+			Parts[I]->SetRelativeTransform(Motion[I].From);
+		}
+		Elapsed = 0;
+		++TransitionCount;
+		SetActorTickEnabled(true);
+	}
+	RefreshLabel(State, Grid, Battle);
+}
+
+void AObjectiveObject::RefreshLabel(const FObjectiveObjectState& State, const ADungeonGridActor& Grid, const UBattleSubsystem& Battle)
+{
+	if (!ShownForm.IsSet()) { return; }
+	const EForm Form = ShownForm.GetValue();
+	const bool bCache = State.Type == EObjectiveObjectType::Cache;
+	const FScenarioState& Scenario = Battle.GetScenario();
+	const bool bCompleted = State.IsDestructible() && Form == EForm::Open;
 	HealthLabel->InitWidget();
 	UBattleWorldLabelWidget* Widget = Cast<UBattleWorldLabelWidget>(HealthLabel->GetUserWidgetObject());
 	if (Widget == nullptr) { return; }
@@ -226,4 +254,51 @@ void AObjectiveObject::UpdateModel(EObjectiveObjectType Type, EForm Form)
 	PickBounds->SetBoxExtent(Extent);
 	PickBounds->SetRelativeLocation(FVector(0, 0, Extent.Z));
 	HealthLabel->SetRelativeLocation(FVector(0, 0, 2 * Extent.Z + 11));
+}
+
+void AObjectiveObject::ResetPose()
+{
+	SetActorTickEnabled(false);
+	Motion.Reset();
+	ShownForm.Reset();
+}
+
+void AObjectiveObject::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	Elapsed += DeltaSeconds;
+	const float T = FMath::Min(Elapsed / .46f, 1.f);
+	const float Ease = T * T * (3 - 2 * T);
+	const double Arc = FMath::Sin(PI * T);
+	for (int32 I = 0; I < Motion.Num(); ++I)
+	{
+		if (!Parts[I]->IsVisible()) { continue; }
+		FTransform Pose;
+		Pose.Blend(Motion[I].From, Motion[I].To, Ease);
+		if (T < 1)
+		{
+			switch (ShownForm.GetValue())
+			{
+			case EForm::Active:
+				if (I >= 3)
+				{
+					Pose.AddToTranslation({0, 0, 17 * Arc});
+					Pose.ConcatenateRotation(FQuat(FVector::UpVector, Ease * PI));
+				}
+				break;
+			case EForm::Damaged:
+				Pose.AddToTranslation({7 * (1 - T) * FMath::Sin(5 * PI * T), 0, 0});
+				break;
+			case EForm::Destroyed:
+				if (I > 0) { Pose.AddToTranslation({0, 0, Arc * (9 + I * 3)}); }
+				break;
+			case EForm::Open:
+				if (I >= 3 && I <= 5) { Pose.AddToTranslation({0, 0, Arc * 7}); }
+				break;
+			default: break;
+			}
+		}
+		Parts[I]->SetRelativeTransform(T == 1 ? Motion[I].To : Pose);
+	}
+	if (T == 1) { Motion.Reset(); SetActorTickEnabled(false); }
 }

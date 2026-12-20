@@ -238,9 +238,14 @@ void FBattleScenarioSpec::Define()
 		TestFalse("closed", Battle->GetScenario().bForwardExitOpen);
 		TestEqual("retreat remains possible", Battle->GetResult(), EBattleResult::None);
 		CheckPicking(12, false);
-		if (SaveToDisk() && LoadFromDisk())
+		auto* Mechanism = World.GetGrid()->GetScenarioPresentation()->FindObject(12);
+		if (!TestNotNull("destroyed model", Mechanism)) { return; }
+		const int32 Starts = Mechanism->GetTransitionCount();
+		if (SaveToDisk() && LoadFromDisk() && LoadFromDisk())
 		{
 			CheckPicking(12, false);
+			TestEqual("no replay on disk restore", Mechanism->GetTransitionCount(), Starts);
+			TestFalse("collapse stopped", Mechanism->IsActorTickEnabled());
 			TestFalse("restored forward exit stays closed", Battle->GetScenario().bForwardExitOpen);
 		}
 	});
@@ -451,9 +456,12 @@ void FBattleScenarioSpec::Define()
 	});
 	It("does not complete clearance while a scheduled spawn is deferred by occupancy", [this]()
 	{
+		World.GetGrid()->DispatchBeginPlay();
 		AddWave(0, 1, {100});
 		if (!Start()) { return; }
 		if (!TestEqual("one warning", Battle->GetSpawnReservations().Num(), 1)) { return; }
+		auto* View = World.GetGrid()->GetScenarioPresentation();
+		TestEqual("warning is static", View->GetCueCount(), 0);
 		FIntPoint Reserved = FIntPoint::ZeroValue;
 		for (const auto& Pair : Battle->GetSpawnReservations()) { Reserved = Pair.Key; }
 		ADungeonUnit* Blocker = World.SpawnHero(Reserved);
@@ -464,7 +472,9 @@ void FBattleScenarioSpec::Define()
 		TestFalse("pending spawn prevents clearance", Battle->GetScenario().bForwardExitOpen);
 		TestEqual("original blocked cell retained", Battle->GetPendingSpawns()[0].LastBlockedTile, Reserved);
 		if (!SaveToDisk() || !LoadFromDisk()) { return; }
+		TestEqual("no arrival during deferral or restore", View->GetCueCount(), 0);
 		Battle->EndPlayerTurn();
+		TestEqual("exactly one arrival", View->GetCueCount(), 1);
 		TestEqual("deferred monster eventually appears", Battle->GetLivingMonsters().Num(), 1);
 		TestEqual("queue drained", Battle->GetPendingSpawns().Num(), 0);
 	});

@@ -230,6 +230,9 @@ public:
 	FOnBattleScenarioChanged OnSpawnQueueChanged;
 	UPROPERTY(BlueprintAssignable)
 	FOnBattleHeroEvacuated OnHeroEvacuated;
+
+	DECLARE_MULTICAST_DELEGATE_OneParam(FScheduledArrival, FIntPoint);
+	FScheduledArrival OnScheduledArrival;
 	UPROPERTY(BlueprintAssignable)
 	FOnFloorTransitionRequested OnFloorTransitionRequested;
 

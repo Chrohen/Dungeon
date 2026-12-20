@@ -551,6 +551,14 @@ void UBattleSubsystem::ExecuteAbilityInternal(ADungeonUnit* Source, int32 Abilit
 
 	// 3. События результата
 	ApplyOutcome(Outcome);
+	if (AHeroUnit* Hero = ::Cast<AHeroUnit>(Source); Hero && Grid)
+	{
+		Hero->PlayAbilityContact(AbilityIndex, Cast, *Grid);
+	}
+	else if (AMonsterUnit* Monster = ::Cast<AMonsterUnit>(Source); Monster && Grid)
+	{
+		Monster->PlayStrike(AbilityIndex, Grid->GridToWorld(Cast.TargetPoint) - Grid->GridToWorld(Cast.SourcePosition));
+	}
 
 	// 4.
 	OnUnitChanged.Broadcast(Source);
@@ -642,7 +650,7 @@ void UBattleSubsystem::KillUnit(ADungeonUnit* Unit, ADungeonUnit* Killer)
 	{
 		Grid->GetMutableModel().RemoveUnit(Unit->GridPosition);
 	}
-	Unit->MarkDead();
+	Unit->MarkDead(true);
 
 	if (AMonsterUnit* Monster = Cast<AMonsterUnit>(Unit))
 	{
@@ -715,7 +723,12 @@ void UBattleSubsystem::RebuildIntentViews()
 		View.Order = Monster->Intent.Order;
 		if (!GetIntentCast(Monster, View.Cast))
 		{
+			Monster->PrepareStrike(FVector::ZeroVector);
 			continue;
+		}
+		if (Grid)
+		{
+			Monster->PrepareStrike(Grid->GridToWorld(View.Cast.TargetPoint) - Grid->GridToWorld(View.Cast.SourcePosition));
 		}
 		const FResolvedAbility& Ability = Monster->GetAbilities()[Monster->Intent.AbilityIndex].Ability;
 		const FAbilityCast& IntentCast = View.Cast;

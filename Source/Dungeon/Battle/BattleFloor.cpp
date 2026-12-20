@@ -146,6 +146,7 @@ bool UBattleSubsystem::ResolveScheduledSpawns()
 		if (Unit != nullptr)
 		{
 			bSpawned = true;
+			OnScheduledArrival.Broadcast(Pending.AssignedTile);
 			if (Scenario.Type == EScenarioType::KillGuardian && Floor->Scenario->GuardianSpawnId == Pending.SpawnId)
 			{
 				Scenario.GuardianUnitId = Unit->UnitId;

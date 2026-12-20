@@ -15,6 +15,8 @@ class DUNGEON_API AHeroUnit : public ADungeonUnit
 
 public:
 	AHeroUnit();
+	void PlayAbilityContact(int32 Index, const FAbilityCast& Cast, class ADungeonGridActor& Grid);
+	void SkipAbilityContact();
 	virtual void InitializeUnit(UUnitDefinition* Def, FIntPoint Coord, int32 InUnitId) override;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hero")
 	FGuid HeroId;
@@ -54,6 +56,16 @@ public:
 	// overlay InactiveMaterial, иначе overlay снимается
 	virtual void RefreshVisuals() override;
 private:
+	virtual void OnPresentationFinished() override;
+	UPROPERTY() TMap<FName, TObjectPtr<UAnimSequence>> ActionClips;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Blade;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Shield;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> ContactTile;
+	UPROPERTY() TObjectPtr<UStaticMesh> SwordMesh;
+	UPROPERTY() TObjectPtr<UStaticMesh> DaggerMesh;
+	bool bPlayingAbility = false;
+	FName EquippedClass;
+	void RefreshEquipment();
 	friend class UBattleSubsystem;
 	bool bHasProgressionBuild = false;
 };

@@ -105,16 +105,18 @@ public:
 	void MarkActed();
 
 	// Обновляет копию позиции и телепортирует актёр так, чтобы низ капсулы стоял в World.
-	// Вызывает UBattleSubsystem. //CURRENT-STAGE: позже появится анимация перемещения
 	void SetGridPosition(FIntPoint Coord, const FVector& World);
+	void PlayPath(TArray<FVector> Points);
+	void FinishPresentation();
+	virtual void Tick(float DeltaSeconds) override;
 
 	// Здоровье в пределах [0, GetMaxHealth()]. Смерть не запускает: её обрабатывает подсистема.
 	// Вызывает UBattleSubsystem
 	virtual void SetHealth(int32 NewHealth);
 
-	// bAlive = false, актёр скрыт, коллизия капсулы выключена, деления скрыты. Актёр остаётся
+	// Коллизия и HP отключаются сразу, модель скрывается при завершении клипа. Актёр остаётся
 	// в Units подсистемы до следующего StartBattle. Вызывает UBattleSubsystem
-	void MarkDead();
+	void MarkDead(bool bAnimate = false);
 	// Preserves HP and turn flags. Only the battle subsystem removes occupancy.
 	void MarkEvacuated();
 
@@ -138,4 +140,26 @@ public:
 	// Обновляет деления здоровья (наследники добавляют своё, например обесцвечивание).
 	// Вызывается из всех методов, меняющих состояние
 	virtual void RefreshVisuals();
+
+protected:
+	bool StartPresentation(UAnimSequence* Clip, bool bLoop);
+	virtual void OnPresentationFinished() {}
+	void FaceAction(const FVector& Direction, float TimeScale = .55f);
+	virtual void SetIdlePose(bool bIdle) {}
+	bool IsPresenting() const { return Duration > 0; }
+
+private:
+	UPROPERTY() TObjectPtr<class UAnimSequence> IdleClip;
+	UPROPERTY() TObjectPtr<UAnimSequence> WalkClip;
+	UPROPERTY() TObjectPtr<UAnimSequence> HitClip;
+	UPROPERTY() TObjectPtr<UAnimSequence> DeathClip;
+
+	FQuat ActionFacing = FQuat::Identity;
+	bool bFacingAction = false;
+	void UpdatePath();
+	FTransform RestMesh;
+	FVector RestBar;
+	TArray<FVector> Route;
+	float Elapsed = 0;
+	float Duration = 0;
 };
