@@ -46,7 +46,7 @@ private:
 	void BuildPreparation();
 	void Depart();
 	UFloorDefinition* GetFirstFloor() const;
-	UTextBlock* Text(UPanelWidget* Parent, const FString& Value, int32 FontSize = 16);
+	UTextBlock* Text(UPanelWidget* Parent, const FString& Value, bool bHeading = false);
 	UVerticalBox* Panel(UPanelWidget* Parent);
 	UExpeditionChoiceButton* Button(UPanelWidget* Parent, const FString& Caption, EExpeditionUIAction Action,
 		bool bEnabled = true, const FString& Reason = FString(), const UUnitDefinition* Portrait = nullptr);

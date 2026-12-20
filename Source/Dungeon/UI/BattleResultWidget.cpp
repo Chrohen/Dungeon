@@ -18,31 +18,46 @@
 #include "Core/DungeonBattleGameMode.h"
 #include "Engine/World.h"
 #include "UI/UIUtils.h"
+#include "UI/DungeonUITheme.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "Components/HorizontalBoxSlot.h"
 
 void UBattleResultWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	const auto Theme = UDungeonUITheme::DarkFantasy(UWidgetLayoutLibrary::GetViewportScale(this));
 	// A scrolling result accommodates every survivor/loss on all three outcomes.
 	WidgetTree = NewObject<UWidgetTree>(this, TEXT("NativeResultTree"));
 	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>(); WidgetTree->RootWidget = Canvas;
 	UBorder* Dim = WidgetTree->ConstructWidget<UBorder>(); Dim->SetBrushColor(FLinearColor(0, 0, 0, .65f));
 	UCanvasPanelSlot* Full = Canvas->AddChildToCanvas(Dim); Full->SetAnchors(FAnchors(0, 0, 1, 1)); Full->SetOffsets(FMargin(0));
-	UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(); Panel->SetBrushColor(FLinearColor(.07f, .07f, .07f, 1.f)); Panel->SetPadding(FMargin(24.f));
+	UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(); Panel->SetBrush(Theme.Surface); Panel->SetPadding(Theme.PanelPadding);
 	UCanvasPanelSlot* Center = Canvas->AddChildToCanvas(Panel); Center->SetAnchors(FAnchors(.5f)); Center->SetAlignment(FVector2D(.5f)); Center->SetAutoSize(true);
 	UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(); Panel->SetContent(Box);
 	TitleText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("TitleText"));
-	TitleText->SetWrapTextAt(640.f); TitleText->SetMargin(FMargin(0, 0, 0, 16.f)); Box->AddChildToVerticalBox(TitleText);
-	USizeBox* Size = WidgetTree->ConstructWidget<USizeBox>(); Size->SetWidthOverride(660.f); Size->SetHeightOverride(360.f); Box->AddChildToVerticalBox(Size);
+	TitleText->SetFont(Theme.Heading);
+	TitleText->SetWrapTextAt(800.f); TitleText->SetMargin(FMargin(0, 0, 0, 16.f)); Box->AddChildToVerticalBox(TitleText);
+	USizeBox* Size = WidgetTree->ConstructWidget<USizeBox>(); Size->SetWidthOverride(820.f); Size->SetHeightOverride(440.f); Box->AddChildToVerticalBox(Size);
 	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(); Size->SetContent(Scroll);
 	Portraits = WidgetTree->ConstructWidget<UHorizontalBox>();
 	Scroll->AddChild(Portraits);
 	RewardsText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("RewardsText"));
-	RewardsText->SetWrapTextAt(630.f); FSlateFontInfo Font = RewardsText->GetFont(); Font.Size = 16; RewardsText->SetFont(Font); Scroll->AddChild(RewardsText);
+	RewardsText->SetWrapTextAt(780.f);
+	RewardsText->SetFont(Theme.Body);
+	RewardsText->SetColorAndOpacity(Theme.Text);
+	RewardsText->SetMargin(FMargin(0, Theme.Gap));
+	Scroll->AddChild(RewardsText);
 	UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>(); Box->AddChildToVerticalBox(Buttons);
 	auto AddButton = [&](TObjectPtr<UButton>& Button, TObjectPtr<UTextBlock>& Text, const TCHAR* Name)
 	{
 		Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), Name);
-		Text = WidgetTree->ConstructWidget<UTextBlock>(); Text->SetMargin(FMargin(12.f)); Button->SetContent(Text); Buttons->AddChildToHorizontalBox(Button);
+		Text = WidgetTree->ConstructWidget<UTextBlock>();
+		Text->SetFont(Theme.Body);
+		Text->SetColorAndOpacity(FSlateColor::UseForeground());
+		Text->SetMargin(FMargin(0, 8));
+		Button->SetStyle(Theme.Standard);
+		Button->SetContent(Text);
+		Buttons->AddChildToHorizontalBox(Button)->SetPadding(FMargin(0, Theme.Gap, Theme.Gap, 0));
 	};
 	AddButton(PrimaryButton, PrimaryText, TEXT("PrimaryButton")); AddButton(SecondaryButton, SecondaryText, TEXT("SecondaryButton"));
 
@@ -155,7 +170,12 @@ void UBattleResultWidget::ShowScreen(EBattleResultScreen NewScreen)
 	const bool bRewards = Screen == EBattleResultScreen::Rewards;
 	const bool bTransition = Screen == EBattleResultScreen::Transition;
 
-	// Заголовок есть на экранах Rewards и Defeat, список наград - только на Rewards
+	const auto Theme = UDungeonUITheme::DarkFantasy(UWidgetLayoutLibrary::GetViewportScale(this));
+	TitleText->SetColorAndOpacity(Screen == EBattleResultScreen::Defeat ? Theme.MonsterHP :
+		Screen == EBattleResultScreen::Retreat ? Theme.Area : Theme.Accent);
+	PrimaryButton->SetVisibility(ESlateVisibility::Visible);
+	PrimaryButton->SetStyle(Theme.Primary);
+	SecondaryButton->SetStyle(Theme.Standard);
 	TitleText->SetVisibility(bTransition ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	TitleText->SetText(bRewards ? NSLOCTEXT("BattleResult", "Rewards", "Этаж зачищен") : NSLOCTEXT("BattleResult", "Defeat", "Отряд погиб"));
 	if (Screen == EBattleResultScreen::Retreat) { TitleText->SetText(NSLOCTEXT("BattleResult", "Retreat", "Отряд отступил")); }
@@ -228,7 +248,11 @@ void UBattleResultWidget::ShowScreen(EBattleResultScreen NewScreen)
 						Summary += (Next->CacheConfig.bForcePlacement || Next->CacheConfig.Chance > 0)
 							? TEXT("\nДополнительная награда: тайник — 30 золота, если найден и открыт.") : TEXT("\nДополнительная награда: тайника нет.");
 					}
-					else { Summary += TEXT("\nБлижайшая задача: вернуться в город и доставить добычу."); }
+					else if (FrozenResult.GetOutcome() == EBattleResult::Retreat)
+				{
+					Summary += TEXT("\nОтход через вход. Собранная добыча вернётся в город без основной награды этажа.");
+				}
+				else { Summary += TEXT("\nБлижайшая задача: вернуться в город и доставить добычу."); }
 				}
 				else { Summary += TEXT("\nБлижайшая задача: вернуться в город и собрать новый отряд."); }
 			}
@@ -236,6 +260,11 @@ void UBattleResultWidget::ShowScreen(EBattleResultScreen NewScreen)
 			if (bTransition) { TitleText->SetText(NSLOCTEXT("BattleResult", "CommittedResult", "Итоги этажа")); }
 			PrimaryButton->SetIsEnabled(!bInTown && TransitionRequest == EFloorTransitionRequest::None
 				&& (!bTransition || (Expedition != nullptr && Expedition->GetNextFloor() != nullptr)));
+			if (bTransition && Expedition && !Expedition->GetNextFloor())
+			{
+				PrimaryButton->SetVisibility(ESlateVisibility::Collapsed);
+				SecondaryButton->SetStyle(Theme.Primary);
+			}
 			SecondaryButton->SetIsEnabled(!bInTown && TransitionRequest == EFloorTransitionRequest::None);
 			PrimaryButton->SetToolTipText(FText::GetEmpty());
 			if (bInTown) { TitleText->SetText(NSLOCTEXT("BattleResult", "InTown", "Отряд вернулся в город")); }
@@ -303,6 +332,8 @@ void UBattleResultWidget::OnSecondaryClicked()
 
 void UBattleResultWidget::RestartBattle()
 {
+	const UBattleSubsystem* Battle = DungeonUI::GetBattle(*this);
+	if (Battle && Battle->GetFloorInstanceId().IsValid()) { return; }
 	ADungeonBattleGameMode* GameMode = GetWorld() != nullptr ? GetWorld()->GetAuthGameMode<ADungeonBattleGameMode>() : nullptr;
 	if (GameMode == nullptr)
 	{

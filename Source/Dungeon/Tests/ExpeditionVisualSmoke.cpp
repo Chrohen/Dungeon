@@ -7,6 +7,8 @@
 #include "Components/Button.h"
 #include "Components/TextBlock.h"
 #include "Data/UnitDefinition.h"
+#include "Data/ExpeditionDefinition.h"
+#include "Core/DungeonBattleGameMode.h"
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "UI/ExpeditionFlowWidget.h"
@@ -25,14 +27,95 @@
 #include "Misc/Paths.h"
 #include "Misc/App.h"
 #include "ShaderCompiler.h"
+#include "Core/DungeonMenuPlayerController.h"
+#include "UI/MainMenuWidget.h"
+#include "UI/MenuSettingsWidget.h"
+#include "Kismet/GameplayStatics.h"
+#include "Framework/Application/SlateApplication.h"
+
+class FMenuVisualCapture : public IAutomationLatentCommand
+{
+public:
+	explicit FMenuVisualCapture(FAutomationTestBase* InTest) : Test(InTest) {}
+	bool Update() override
+	{
+		if (FPlatformTime::Seconds() - Last < 0.8) { return false; }
+		auto* World = GEngine->GameViewport->GetWorld();
+		auto* PC = Cast<ADungeonMenuPlayerController>(World->GetFirstPlayerController());
+		TArray<UUserWidget*> Found;
+		UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, Found, UMainMenuWidget::StaticClass());
+		if (!PC || !PC->BattleGameModeClass || Found.Num() != 1) { Test->AddError(TEXT("Requires L_MainMenu")); return true; }
+		auto* Menu = CastChecked<UMainMenuWidget>(Found[0]);
+		auto* Defaults = PC->BattleGameModeClass->GetDefaultObject<ADungeonBattleGameMode>();
+		TGuardValue<FString> Guard(Defaults->SaveSlotName, Slot);
+		auto Escape = []()
+		{
+			FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(EKeys::Escape, FModifierKeysState(), 0, false, 0, 0));
+		};
+		auto Shot = [](const TCHAR* Name)
+		{
+			FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/ExpeditionFlow") / Name, true, false);
+		};
+		auto* NewGame = CastChecked<UButton>(Menu->GetWidgetFromName(TEXT("NewGameButton")));
+		auto* Settings = Menu->GetWidgetFromName(TEXT("SettingsButton"));
+		const FString File = Slot + TEXT("_A");
+		const TArray<uint8> Bytes = {1, 2, 3};
+		switch (Stage++)
+		{
+		case 0:
+			Menu->ShowMainMenu();
+			Test->TestFalse(TEXT("no continue"), Menu->GetWidgetFromName(TEXT("ContinueButton"))->GetIsEnabled());
+			break;
+		case 1: Shot(TEXT("menu.png")); break;
+		case 2: Menu->ShowSettings(); break;
+		case 3:
+			Test->TestTrue(TEXT("back focus"), CastChecked<UMenuSettingsWidget>(Menu->GetWidgetFromName(TEXT("SettingsPanel")))->GetWidgetFromName(TEXT("BackButton"))->HasKeyboardFocus());
+			Shot(TEXT("settings.png")); break;
+		case 4:
+			Escape();
+			Test->TestTrue(TEXT("settings focus restored"), Settings->HasKeyboardFocus());
+			if (!UGameplayStatics::SaveDataToSlot(Bytes, File, 0) || !PC->HasExistingSave()) { Test->AddError(TEXT("test slot unavailable")); return true; }
+			Menu->RefreshMenu();
+			Test->TestFalse(TEXT("visible error"), PC->LastMenuError.IsEmpty());
+			break;
+		case 5: Shot(TEXT("error.png")); break;
+		case 6: NewGame->OnClicked.Broadcast(); break;
+		case 7:
+			Test->TestTrue(TEXT("cancel focus"), Menu->GetWidgetFromName(TEXT("CancelNewGameButton"))->HasKeyboardFocus());
+			Shot(TEXT("confirm.png")); break;
+		default:
+			Escape();
+			Test->TestTrue(TEXT("new game focus restored"), NewGame->HasKeyboardFocus());
+			TArray<uint8> After;
+			Test->TestTrue(TEXT("unchanged"), UGameplayStatics::LoadDataFromSlot(After, File, 0) && Bytes == After);
+			UGameplayStatics::DeleteGameInSlot(File, 0);
+			Menu->RefreshMenu();
+			return true;
+		}
+		Last = FPlatformTime::Seconds();
+		return false;
+	}
+private:
+	FAutomationTestBase* Test;
+	FString Slot = TEXT("MenuVisual_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	double Last = 0;
+	int32 Stage = 0;
+};
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMenuVisualSmoke, "Dungeon.UI.MenuVisualSmoke", EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FMenuVisualSmoke::RunTest(const FString& Parameters)
+{
+	if (!GEngine->GameViewport || !FApp::CanEverRender() || !FParse::Param(FCommandLine::Get(), TEXT("DungeonNoSave"))) { AddError(TEXT("Use -game -DungeonNoSave")); return false; }
+	ADD_LATENT_AUTOMATION_COMMAND(FMenuVisualCapture(this));
+	return true;
+}
 
 class FExpeditionVisualCapture : public IAutomationLatentCommand
 {
 public:
-	explicit FExpeditionVisualCapture(FAutomationTestBase* InTest) : Test(InTest) {}
+	explicit FExpeditionVisualCapture(FAutomationTestBase* InTest, bool bTownOnly = false) : Test(InTest), bTownCheck(bTownOnly) {}
 	bool Update() override
 	{
-		if ((GShaderCompilingManager && GShaderCompilingManager->IsCompiling()) || FPlatformTime::Seconds() - Last < 3) { return false; }
+		if ((GShaderCompilingManager && GShaderCompilingManager->IsCompiling()) || FPlatformTime::Seconds() - Last < 0.9) { return false; }
 		UWorld* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
 		if (!World) { Test->AddError(TEXT("No viewport world")); return true; }
 		UExpeditionFlowWidget* Panel = nullptr;
@@ -57,9 +140,37 @@ public:
 			}
 			Test->AddError(TEXT("Town action button missing")); return false;
 		};
+		auto CheckOffers = [&](const FString& Reason)
+		{
+			TArray<UWidget*> Widgets;
+			Panel->WidgetTree->GetAllWidgets(Widgets);
+			int32 Disabled = 0;
+			bool bFound = false;
+			for (UWidget* Widget : Widgets)
+			{
+				auto* Offer = Cast<UExpeditionChoiceButton>(Widget);
+				if (Offer && Offer->Action == EExpeditionUIAction::Hire && !Offer->GetIsEnabled()) { ++Disabled; }
+				auto* Label = Cast<UTextBlock>(Widget);
+				if (Label && Label->GetText().ToString() == Reason) { bFound = true; }
+			}
+			Test->TestEqual(TEXT("All offers disabled"), Disabled, 3);
+			Test->TestTrue(Reason, bFound);
+		};
 		if (Stage == -6)
 		{
 			Initial = Expedition->CaptureState();
+			if (bTownCheck)
+			{
+				auto* GM = World->GetAuthGameMode<ADungeonBattleGameMode>();
+				if (!GM || Initial.SelectedHeroIds.Num() != 3 || Initial.HireCatalog.Num() != 3) { Test->AddError(TEXT("Expected fresh target town")); return true; }
+				{
+					TGuardValue<TObjectPtr<UExpeditionDefinition>> Guard(GM->ExpeditionDefinition, nullptr);
+					Panel->ShowTown();
+					Test->TestFalse(TEXT("Missing route disables departure"), Panel->GetWidgetFromName(TEXT("FlowConfirmButton"))->GetIsEnabled());
+				}
+				Panel->ShowTown();
+				CheckOffers(TEXT("Недостаточно золота"));
+			}
 			Test->TestFalse(TEXT("no initial inspection"), Panel->GetInspectedHeroId().IsValid());
 			FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/ExpeditionFlow/00-town-unselected.png"), true, false);
 		}
@@ -119,11 +230,46 @@ public:
 				Test->TestTrue(TEXT("new hero inspected in reserve"), Expedition->GetReserveIds().Contains(Panel->GetInspectedHeroId()));
 				Test->TestTrue(TEXT("hire preserves party"), Expedition->CaptureState().SelectedHeroIds == Initial.SelectedHeroIds);
 			}
+			if (bTownCheck)
+			{
+				auto Wounded = Expedition->CaptureState();
+				--Wounded.Heroes[0].Health;
+				Test->TestTrue(TEXT("Wounded fixture"), Expedition->RestoreState(Wounded, Error));
+				Panel->ShowTown();
+				const FString Slot = TEXT("UI6_") + FGuid::NewGuid().ToString();
+				const auto Reserve = Expedition->GetReserveIds();
+				auto Verify = [&]()
+				{
+					const auto Current = Expedition->CaptureState();
+					Test->TestTrue(TEXT("Town unchanged"), Current.SelectedHeroIds == Wounded.SelectedHeroIds
+						&& Expedition->GetReserveIds() == Reserve && Current.TownGold == Wounded.TownGold
+						&& Current.HiresThisVisit == 1 && Current.TownVisitId == Wounded.TownVisitId
+						&& Current.Heroes[0].Health == Wounded.Heroes[0].Health);
+				};
+				Verify();
+				Test->TestTrue(TEXT("Save town"), Expedition->SaveTown(Slot, Error));
+				Panel->SetVisibility(ESlateVisibility::Collapsed);
+				Panel->ShowTown();
+				Verify();
+				Test->TestTrue(TEXT("Replace town"), Expedition->RestoreState(Initial, Error));
+				Test->TestTrue(TEXT("Load town"), Expedition->LoadTown(Slot, Error));
+				Panel->ShowTown();
+				Verify();
+			}
 			FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/ExpeditionFlow/00-hired-reserve.png"), true, false);
 		}
 		else if (Stage == -2)
 		{
 			FString Error; FExpeditionSaveState Empty = Initial;
+			if (bTownCheck)
+			{
+				auto Full = Initial;
+				Full.TownGold = 200;
+				for (auto Hero : Initial.Heroes) { Hero.HeroId = FGuid::NewGuid(); Full.Heroes.Add(Hero); }
+				Test->TestTrue(TEXT("Six living heroes"), Expedition->RestoreState(Full, Error));
+				Panel->ShowTown();
+				CheckOffers(TEXT("Список героев заполнен"));
+			}
 			Empty.Heroes.Reset(); Empty.SelectedHeroIds.Reset();
 			Test->TestTrue(TEXT("empty roster state"), Expedition->RestoreState(Empty, Error)); Panel->ShowTown();
 			Test->TestFalse(TEXT("no heroes cannot depart"), Panel->GetWidgetFromName(TEXT("FlowConfirmButton"))->GetIsEnabled());
@@ -132,10 +278,19 @@ public:
 		else if (Stage == -1)
 		{
 			// The test deliberately starts from no living heroes: two free hires remain separate from party selection.
-			if (!Click(EExpeditionUIAction::Hire) || !Click(EExpeditionUIAction::Hire)) { return true; }
+			if (!Click(EExpeditionUIAction::Hire) || !Click(EExpeditionUIAction::Hire, FGuid(), bTownCheck ? Initial.HireCatalog.Last().LoadSynchronous() : nullptr)) { return true; }
 			Test->TestEqual(TEXT("two free hires"), Expedition->CaptureState().HiresThisVisit, 2);
 			Test->TestEqual(TEXT("no gold charged"), Expedition->GetTownGold(), int64(0));
-			FString Error; Expedition->RestoreState(Initial, Error); Panel->ShowTown();
+			if (bTownCheck)
+			{
+				CheckOffers(TEXT("Лимит найма исчерпан"));
+				for (const auto& Id : Expedition->GetReserveIds())
+				{
+					if (!Click(EExpeditionUIAction::Inspect, Id) || !Click(EExpeditionUIAction::Move)) { return true; }
+				}
+				Test->TestTrue(TEXT("Two heroes without reserves"), Expedition->GetReserveIds().IsEmpty() && Expedition->GetVacantPartySlots() == 1);
+			}
+			else { FString Error; Expedition->RestoreState(Initial, Error); Panel->ShowTown(); }
 		}
 		else if (Stage == 0)
 		{
@@ -149,11 +304,27 @@ public:
 			Test->TestEqual(TEXT("preparation button caption"), CastChecked<UTextBlock>(CastChecked<UButton>(Panel->GetWidgetFromName(TEXT("FlowConfirmButton")))->GetContent())->GetText().ToString(), FString(TEXT("Начать бой")));
 		}
 		else if (Stage == 2) { FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/ExpeditionFlow/02-preparation.png"), true, false); }
+		else if (Stage == 3 && bTownCheck) { return true; }
 		else if (Stage == 3) { CastChecked<UButton>(Panel->GetWidgetFromName(TEXT("FlowConfirmButton")))->OnClicked.Broadcast(); }
 		else if (Stage == 4)
 		{
 			if (!Battle->IsPlayerTurn()) { if (++Waits < 100) { return false; } Test->AddError(TEXT("Player turn did not start")); return true; }
 			FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/ExpeditionFlow/03-battle.png"), true, false);
+		}
+		else if (Stage == 5 && FParse::Param(FCommandLine::Get(), TEXT("UIRetreat")))
+		{
+			for (AHeroUnit* Hero : Battle->GetHeroes())
+			{
+				Battle->MoveUnitInternal(Hero, Battle->GetEvacuationState().EntranceTiles[0]);
+				auto* Exit = NewObject<UEvacuateAction>();
+				Exit->Unit = Hero;
+				Exit->Direction = EEvacuationDirection::Entrance;
+				Exit->bConfirmDirection = true;
+				Battle->BuildEvacuationConfirmation(Hero, Exit->Direction, Exit->Confirmation);
+				Test->TestEqual(TEXT("entrance"), Battle->TryExecute(Exit), EBattleActionResult::Success);
+			}
+			Test->TestEqual(TEXT("retreat"), Battle->GetResult(), EBattleResult::Retreat);
+			Stage = 12;
 		}
 		else if (Stage == 5)
 		{
@@ -238,13 +409,14 @@ public:
 			Battle->CheckBattleEnd();
 			Test->TestEqual(TEXT("mandatory defeat"), Battle->GetCurrentPhase(), EBattlePhase::Finished);
 		}
-		else if (Stage == 13) { FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/ExpeditionFlow/07-defeat.png"), true, false); }
+		else if (Stage == 13) { FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / (Battle->GetResult() == EBattleResult::Retreat ? TEXT("Screenshots/ExpeditionFlow/07-retreat.png") : TEXT("Screenshots/ExpeditionFlow/07-defeat.png")), true, false); }
 		else if (Stage == 15) { FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/ExpeditionFlow/08-town.png"), true, false); }
 		else { return true; }
 		++Stage; Last = FPlatformTime::Seconds(); return false;
 	}
 private:
 	FAutomationTestBase* Test;
+	bool bTownCheck;
 	FExpeditionSaveState Initial;
 	int32 Stage = -6, Waits = 0;
 	double Last = 0;
@@ -254,5 +426,15 @@ bool FExpeditionVisualSmoke::RunTest(const FString& Parameters)
 {
 	if (!GEngine->GameViewport || !FApp::CanEverRender()) { AddError(TEXT("Requires L_TEST_ExpeditionRoute -game -DungeonNoSave and a rendering viewport.")); return false; }
 	ADD_LATENT_AUTOMATION_COMMAND(FExpeditionVisualCapture(this)); return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTownVisualSmoke, "Dungeon.UI.TownVisualSmoke", EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FTownVisualSmoke::RunTest(const FString& Parameters)
+{
+	if (!GEngine->GameViewport || !FApp::CanEverRender() || !FParse::Param(FCommandLine::Get(), TEXT("DungeonNoSave")))
+	{
+		AddError(TEXT("Requires L_TargetProgression -game -DungeonNoSave with rendering."));
+		return false;
+	}
+	ADD_LATENT_AUTOMATION_COMMAND(FExpeditionVisualCapture(this, true)); return true;
 }
 #endif

@@ -47,7 +47,7 @@ void UBattleActionPanelWidget::NativeOnInitialized()
 		Text->SetJustification(ETextJustify::Center);
 		Text->SetColorAndOpacity(FSlateColor::UseForeground());
 		Text->SetWrapTextAt(Parent == Box ? 176 : 206);
-		Result->SetStyle(Style.Standard);
+		Result->SetStyle(Name == TEXT("AcceptButton") ? Style.Primary : Style.Standard);
 		Result->SetContent(Text);
 		if (Parent == ActionBox)
 		{
@@ -86,6 +86,7 @@ void UBattleActionPanelWidget::NativeOnInitialized()
 	UCanvasPanelSlot* ConfirmPosition = Canvas->AddChildToCanvas(ConfirmationPanel);
 	ConfirmPosition->SetAnchors(FAnchors(.5f)); ConfirmPosition->SetAlignment(FVector2D(.5f)); ConfirmPosition->SetAutoSize(true);
 	ConfirmationText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ConfirmationText"));
+	ConfirmationText->SetColorAndOpacity(Style.Text);
 	ConfirmationText->SetFont(Style.Body);
 	ConfirmationText->SetWrapTextAt(380.f);
 	ConfirmationText->SetMargin(FMargin(8.f));
@@ -255,7 +256,7 @@ void UBattleActionPanelWidget::Refresh()
 	{
 		if (Pending.RemainingHeroIds.Contains(RemainingHero->HeroId)) { Names.Add(RemainingHero->GetDisplayName().ToString()); }
 	}
-	ConfirmationText->SetText(FText::Format(NSLOCTEXT("BattleActions", "Warning", "Направление: {0}\nОстанутся на поле: {1} ({2})\nОсновная награда: {3}"),
+	ConfirmationText->SetText(FText::Format(NSLOCTEXT("BattleActions", "Warning", "Выход {0} за 1 действие.\nНаправление закрепится для всего отряда.\nОстанутся на поле: {1} ({2})\nОсновная награда: {3}"),
 		Pending.Direction == EEvacuationDirection::Forward ? NSLOCTEXT("BattleActions", "Forward", "вперёд") : NSLOCTEXT("BattleActions", "Entrance", "ко входу"),
 		FText::AsNumber(Names.Num()), FText::FromString(FString::Join(Names, TEXT(", "))),
 		Pending.bRetainsMainReward ? NSLOCTEXT("BattleActions", "Retained", "сохраняется") : NSLOCTEXT("BattleActions", "Lost", "не будет получена")));

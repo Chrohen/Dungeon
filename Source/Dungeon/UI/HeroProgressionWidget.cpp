@@ -149,7 +149,7 @@ UProgressionButton* UHeroProgressionWidget::Choice(const FString& Value, EProgre
 	B->SetIsEnabled(Enabled && !bProcessing);
 	auto* Host = WidgetTree->ConstructWidget<UDungeonButtonHost>();
 	Host->SetContent(B);
-	Host->AttachButton(B, bActive);
+	Host->AttachButton(B, bActive || Command == EProgressionCommand::Confirm);
 	Host->SetHint({Value, Enabled ? FString() : !Reason.IsEmpty() ? Reason :
 		bPreview ? TEXT("Открыт предпросмотр сброса") : FString()});
 	auto* Text = WidgetTree->ConstructWidget<UTextBlock>(); Text->SetText(FText::FromString(Value));

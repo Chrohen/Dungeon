@@ -6,6 +6,42 @@
 #include "InputCoreTypes.h"
 #include "UI/MenuSettingsWidget.h"
 
+#include "UI/DungeonUITheme.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
+
+namespace
+{
+void StyleMenu(UUserWidget& Menu, const FDungeonUIStyle& Theme)
+{
+	Menu.WidgetTree->ForEachWidget([&](UWidget* Widget)
+	{
+		if (auto* Border = Cast<UBorder>(Widget))
+		{
+			if (Border->GetName().EndsWith(TEXT("Background")))
+			{
+				Border->SetBrush(Theme.Surface);
+				Border->SetBrushColor(FLinearColor::White);
+			}
+		}
+		else if (auto* Button = Cast<UButton>(Widget))
+		{
+			Button->SetStyle(Theme.Standard);
+			Button->SetBackgroundColor(FLinearColor::White);
+			Button->SetColorAndOpacity(FLinearColor::White);
+		}
+		else if (auto* Label = Cast<UTextBlock>(Widget))
+		{
+			const bool bTitle = Label->GetName().EndsWith(TEXT("Title"));
+			Label->SetFont(bTitle ? Theme.Heading : Theme.Body);
+			Label->SetColorAndOpacity(Cast<UButton>(Label->GetParent()) ? FSlateColor::UseForeground()
+				: FSlateColor(bTitle ? Theme.Accent : Theme.Text));
+		}
+	});
+}
+}
+
 void UMainMenuWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
@@ -21,6 +57,10 @@ void UMainMenuWidget::NativeOnInitialized()
 void UMainMenuWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	const auto Theme = UDungeonUITheme::DarkFantasy(UWidgetLayoutLibrary::GetViewportScale(this));
+	StyleMenu(*this, Theme);
+	StyleMenu(*SettingsPanel, Theme);
+	ConfirmNewGameButton->SetStyle(Theme.Primary);
 	ShowMainMenu();
 }
 
@@ -28,8 +68,12 @@ void UMainMenuWidget::RefreshMenu()
 {
 	ADungeonMenuPlayerController* Controller = GetOwningPlayer<ADungeonMenuPlayerController>();
 	const bool bCanContinue = Controller != nullptr && Controller->CanContinueGame();
+	const auto Theme = UDungeonUITheme::DarkFantasy(UWidgetLayoutLibrary::GetViewportScale(this));
+	NewGameButton->SetStyle(bCanContinue ? Theme.Standard : Theme.Primary);
+	ContinueButton->SetStyle(bCanContinue ? Theme.Primary : Theme.Standard);
 	ContinueButton->SetIsEnabled(bCanContinue);
 	const FText Error = Controller != nullptr ? Controller->LastMenuError : FText::GetEmpty();
+	StatusText->SetColorAndOpacity(Error.IsEmpty() ? Theme.Secondary : Theme.MonsterHP);
 	StatusText->SetText(!Error.IsEmpty() ? Error : (bCanContinue ? FText::GetEmpty()
 		: NSLOCTEXT("MainMenu", "NoSave", "Нет доступного сохранения")));
 	StatusText->SetVisibility(StatusText->GetText().IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
