@@ -1,5 +1,6 @@
 #include "UI/ExpeditionFlowWidget.h"
 #include "UI/UIUtils.h"
+#include "UI/DungeonControls.h"
 #include "UI/HeroProgressionWidget.h"
 #include "UI/AbilityButtonWidget.h"
 #include "Blueprint/WidgetTree.h"
@@ -56,8 +57,10 @@ void UExpeditionFlowWidget::NativeOnInitialized()
 	Rows = WidgetTree->ConstructWidget<UVerticalBox>(); Background->SetContent(Rows);
 	StartButton = WidgetTree->ConstructWidget<UExpeditionChoiceButton>(UExpeditionChoiceButton::StaticClass(), TEXT("FlowConfirmButton"));
 	StartButton->OwnerPanel = this; StartButton->Action = EExpeditionUIAction::Depart;
-	StartButton->OnClicked.AddDynamic(StartButton, &UExpeditionChoiceButton::Choose);
-	StartButton->SetBackgroundColor(FLinearColor(.3f, .3f, .3f));
+	StartHost = WidgetTree->ConstructWidget<UDungeonButtonHost>();
+	StartHost->SetContent(StartButton);
+	StartHost->AttachButton(StartButton, true);
+	StartHost->OnCommand.AddUniqueDynamic(StartButton, &UExpeditionChoiceButton::Choose);
 }
 
 UTextBlock* UExpeditionFlowWidget::Text(UPanelWidget* Parent, const FString& Value, int32 FontSize)
@@ -71,13 +74,23 @@ UTextBlock* UExpeditionFlowWidget::Text(UPanelWidget* Parent, const FString& Val
 		const float Width = UWidgetLayoutLibrary::GetViewportSize(this).X / FMath::Max(.1f, UWidgetLayoutLibrary::GetViewportScale(this));
 		T->SetWrapTextAt(FMath::Max(180.f, bTownScreen ? (Width - 48.f) / 3.f - 52.f : Width - 100.f));
 	}
-	FSlateFontInfo Font = T->GetFont(); Font.Size = FontSize; T->SetFont(Font); Parent->AddChild(T); return T;
+	if (Cast<UButton>(Parent))
+	{
+		T->SetFont(UDungeonUITheme::DarkFantasy(UWidgetLayoutLibrary::GetViewportScale(this)).Body);
+		T->SetColorAndOpacity(FSlateColor::UseForeground());
+	}
+	else
+	{
+		FSlateFontInfo Font = T->GetFont(); Font.Size = FontSize; T->SetFont(Font);
+	}
+	Parent->AddChild(T);
+	return T;
 }
 
 UVerticalBox* UExpeditionFlowWidget::Panel(UPanelWidget* Parent)
 {
-	UBorder* Border = WidgetTree->ConstructWidget<UBorder>(); Border->SetPadding(FMargin(12));
-	Border->SetBrushColor(FLinearColor(.085f, .085f, .085f));
+	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
+	UBorder* Border = DungeonUI::MakePanel(*WidgetTree, Scroll, UWidgetLayoutLibrary::GetViewportScale(this));
 	if (UHorizontalBox* Horizontal = Cast<UHorizontalBox>(Parent))
 	{
 		UHorizontalBoxSlot* LayoutSlot = Horizontal->AddChildToHorizontalBox(Border);
@@ -88,7 +101,6 @@ UVerticalBox* UExpeditionFlowWidget::Panel(UPanelWidget* Parent)
 		Parent->AddChild(Border);
 		if (UVerticalBoxSlot* LayoutSlot = Cast<UVerticalBoxSlot>(Border->Slot)) { LayoutSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill)); }
 	}
-	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(); Border->SetContent(Scroll);
 	UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(); Scroll->AddChild(Box); return Box;
 }
 
@@ -97,7 +109,10 @@ UExpeditionChoiceButton* UExpeditionFlowWidget::Button(UPanelWidget* Parent, con
 {
 	UExpeditionChoiceButton* B = WidgetTree->ConstructWidget<UExpeditionChoiceButton>();
 	B->OwnerPanel = this; B->Action = Action; B->SetIsEnabled(bEnabled && !bProcessing);
-	B->SetBackgroundColor(FLinearColor(.3f, .3f, .3f)); B->SetToolTipText(FText::FromString(Reason));
+	UDungeonButtonHost* Host = WidgetTree->ConstructWidget<UDungeonButtonHost>();
+	Host->SetContent(B);
+	Host->AttachButton(B, Action == EExpeditionUIAction::ConfirmDeparture);
+	Host->SetToolTipText(FText::FromString(Reason));
 	UTextBlock* Label = Text(B, Caption);
 	if (Portrait && Portrait->Icon)
 	{
@@ -106,7 +121,9 @@ UExpeditionChoiceButton* UExpeditionFlowWidget::Button(UPanelWidget* Parent, con
 		DungeonUI::AddPortrait(*WidgetTree, *Row, Portrait->Icon, Action == EExpeditionUIAction::Hire ? 36.f : 56.f);
 		Row->AddChildToHorizontalBox(Label)->SetVerticalAlignment(VAlign_Center);
 	}
-	B->OnClicked.AddDynamic(B, &UExpeditionChoiceButton::Choose); Parent->AddChild(B); return B;
+	Host->OnCommand.AddUniqueDynamic(B, &UExpeditionChoiceButton::Choose);
+	Parent->AddChild(Host);
+	return B;
 }
 
 void UExpeditionFlowWidget::ShowTown() { Show(true); }
@@ -147,6 +164,7 @@ void UExpeditionFlowWidget::HeroCard(UPanelWidget* Parent, const FGuid& Id)
 		*H->Name.ToString(), Def ? *Def->DisplayName.ToString() : TEXT("Класс недоступен"), H->Level, H->Health, H->MaxHealth, *Points),
 		EExpeditionUIAction::Inspect, true, FString(), Def);
 	Card->HeroId = Id;
+	CastChecked<UDungeonButtonHost>(Card->GetParent())->bSelected = Id == InspectedHeroId;
 }
 
 void UExpeditionFlowWidget::BuildTown()
@@ -230,9 +248,9 @@ void UExpeditionFlowWidget::BuildTown()
 	const FString Reason = !Available ? TEXT("Экспедиция недоступна") : State.SelectedHeroIds.IsEmpty() ? TEXT("Добавьте хотя бы одного героя") : FString();
 	if (!Reason.IsEmpty()) { Text(Rows, Reason); }
 	if (!DepartureError.IsEmpty()) { Text(Rows, DepartureError); }
-	Text(StartButton, TEXT("В подземелье"), 20); Rows->AddChild(StartButton);
+	Text(StartButton, TEXT("В подземелье"), 20); Rows->AddChild(StartHost);
 	StartButton->SetIsEnabled(!bProcessing && !bConfirmingDeparture && Reason.IsEmpty());
-	StartButton->SetToolTipText(FText::FromString(Reason));
+	StartHost->SetToolTipText(FText::FromString(Reason));
 	if (bConfirmingDeparture)
 	{
 		Text(Rows, FString::Printf(TEXT("Неполный состав: свободных мест — %d, героев в резерве — %d. Отправиться?"), E->GetVacantPartySlots(), Reserve.Num()));
@@ -273,7 +291,8 @@ void UExpeditionFlowWidget::BuildPreparation()
 		Text(Body, Line);
 	};
 	Zone(TEXT("Вход:"), B->GetEvacuationState().EntranceTiles); Zone(TEXT("Выход:"), B->GetEvacuationState().ExitTiles);
-	Text(StartButton, TEXT("Начать бой"), 20); Rows->AddChild(StartButton); StartButton->SetIsEnabled(!bProcessing);
+	StartHost->SetToolTipText(FText::GetEmpty());
+	Text(StartButton, TEXT("Начать бой"), 20); Rows->AddChild(StartHost); StartButton->SetIsEnabled(!bProcessing);
 }
 
 void UExpeditionFlowWidget::HandleAction(EExpeditionUIAction Action, const FGuid& Id, UUnitDefinition* HireClass)

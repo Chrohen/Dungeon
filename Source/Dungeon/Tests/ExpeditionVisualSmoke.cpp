@@ -10,6 +10,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "UI/ExpeditionFlowWidget.h"
+#include "UI/DungeonControls.h"
 #include "UI/HeroProgressionWidget.h"
 #include "UI/BattleResultWidget.h"
 #include "Units/HeroUnit.h"
@@ -48,7 +49,10 @@ public:
 				if (Button && Button->Action == Action && (!Id.IsValid() || Button->HeroId == Id) && (!Class || Button->HireClass == Class))
 				{
 					if (!Test->TestTrue(TEXT("town button enabled"), Button->GetIsEnabled())) { return false; }
-					Button->OnClicked.Broadcast(); return true;
+					auto* Host = CastChecked<UDungeonButtonHost>(Button->GetParent());
+					Button->OnClicked.Broadcast();
+					Test->TestFalse(TEXT("Command completed"), Host->bBusy);
+					return true;
 				}
 			}
 			Test->AddError(TEXT("Town action button missing")); return false;
@@ -86,6 +90,29 @@ public:
 			{
 				FExpeditionSaveState Setup = Initial; Setup.TownGold = 200;
 				Expedition->RestoreState(Setup, Error); Panel->ShowTown();
+				// Simulate a stale offer after the view was built. The subsystem must reject it.
+				TArray<UWidget*> Widgets;
+				Panel->WidgetTree->GetAllWidgets(Widgets);
+				bool bCheckedOffer = false;
+				for (UWidget* Widget : Widgets)
+				{
+					auto* Offer = Cast<UExpeditionChoiceButton>(Widget);
+					if (!Offer || Offer->Action != EExpeditionUIAction::Hire || !Offer->GetIsEnabled()) continue;
+					auto* Host = CastChecked<UDungeonButtonHost>(Offer->GetParent());
+					Host->bBusy = true;
+					Offer->OnClicked.Broadcast();
+					Test->TestEqual(TEXT("Busy suppresses hire"), Expedition->GetTownGold(), int64(200));
+					Host->bBusy = false;
+					Offer->HireClass = nullptr;
+					Offer->OnClicked.Broadcast();
+					Test->TestFalse(TEXT("Rejected hire clears Busy"), Host->bBusy);
+					Test->TestEqual(TEXT("Rejected hire is free"), Expedition->GetTownGold(), int64(200));
+					bCheckedOffer = true;
+					break;
+				}
+				Test->TestTrue(TEXT("Found enabled offer"), bCheckedOffer);
+				Panel->SetVisibility(ESlateVisibility::Collapsed);
+				Panel->ShowTown();
 				if (!Click(EExpeditionUIAction::Hire, FGuid(), Class.LoadSynchronous())) { return true; }
 				Test->TestEqual(TEXT("hire paid once"), Expedition->GetTownGold(), int64(100));
 				Test->TestEqual(TEXT("one hire used"), Expedition->CaptureState().HiresThisVisit, 1);

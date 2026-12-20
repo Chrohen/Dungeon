@@ -71,6 +71,8 @@ private:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> Button;
 
+	UPROPERTY(Transient) TObjectPtr<class UDungeonButtonHost> Host;
+
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UImage> Icon;
 

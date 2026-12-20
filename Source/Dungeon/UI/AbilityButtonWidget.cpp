@@ -1,4 +1,6 @@
 #include "UI/AbilityButtonWidget.h"
+#include "UI/DungeonControls.h"
+#include "Blueprint/WidgetTree.h"
 #include "Battle/BattleSubsystem.h"
 #include "Components/Button.h"
 #include "Components/Image.h"
@@ -88,6 +90,7 @@ void UAbilityButtonWidget::Refresh()
 	if (Unit == nullptr || !Unit->GetAbilities().IsValidIndex(AbilityIndex))
 	{
 		State = EAbilityButtonState::Unavailable;
+		Host->bSelected = false;
 		Button->SetIsEnabled(false);
 		CooldownText->SetVisibility(ESlateVisibility::Collapsed);
 		SelectedFrame->SetVisibility(ESlateVisibility::Hidden);
@@ -98,6 +101,7 @@ void UAbilityButtonWidget::Refresh()
 	State = ComputeState();
 
 	const bool bClickable = State == EAbilityButtonState::Available || State == EAbilityButtonState::Selected;
+	Host->bSelected = State == EAbilityButtonState::Selected;
 	Button->SetIsEnabled(bClickable);
 	Icon->SetColorAndOpacity(bClickable ? FLinearColor::White : DimmedColor);
 	DungeonUI::SetIcon(Icon, Ability.Ability.Definition != nullptr ? Ability.Ability.Definition->Icon.Get() : nullptr);
@@ -113,18 +117,17 @@ void UAbilityButtonWidget::Refresh()
 		CooldownText->SetVisibility(ESlateVisibility::Collapsed);
 	}
 
-	Button->SetToolTipText(MakeTooltipText(Ability.Ability));
+	Host->SetToolTipText(MakeTooltipText(Ability.Ability));
 }
 
 void UAbilityButtonWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
-	// Preserve square artwork inside the square HUD button in both states.
-	FButtonStyle Style = Button->GetStyle();
-	Style.SetNormalPadding(FMargin(2)).SetPressedPadding(FMargin(2));
-	Button->SetStyle(Style);
-
-	Button->OnClicked.AddUniqueDynamic(this, &UAbilityButtonWidget::OnButtonClicked);
+	Host = WidgetTree->ConstructWidget<UDungeonButtonHost>();
+	Host->SetContent(WidgetTree->RootWidget);
+	WidgetTree->RootWidget = Host;
+	Host->AttachButton(Button, false, true);
+	Host->OnCommand.AddUniqueDynamic(this, &UAbilityButtonWidget::OnButtonClicked);
 }
 
 void UAbilityButtonWidget::NativeConstruct()

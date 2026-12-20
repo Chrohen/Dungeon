@@ -53,6 +53,7 @@ private:
 	void HeroCard(UPanelWidget* Parent, const FGuid& Id);
 	UPROPERTY() TObjectPtr<UVerticalBox> Rows;
 	UPROPERTY() TObjectPtr<UExpeditionChoiceButton> StartButton;
+	UPROPERTY() TObjectPtr<class UDungeonButtonHost> StartHost;
 	FGuid InspectedHeroId;
 	bool bTownScreen = true;
 	bool bConfirmingDeparture = false;
