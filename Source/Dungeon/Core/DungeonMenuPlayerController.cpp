@@ -4,6 +4,7 @@
 #include "Core/DungeonBattleGameMode.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "Grid/DungeonGridActor.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/PackageName.h"
