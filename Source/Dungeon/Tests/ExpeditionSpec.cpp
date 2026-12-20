@@ -382,6 +382,8 @@ void FExpeditionSpec::Define()
 	{
 		FString Error; FGuid Id; UUnitDefinition* Class = World.GetConfig()->HeroPlacements[0].Hero;
 		TestFalse("no gold", Expedition->HireHero(Class, FText(), Expedition->CaptureState().TownVisitId, FGuid::NewGuid(), Id, Error));
+		TestEqual("hire denial matches presenter", Error, Expedition->GetHireUnavailableReason(Class));
+		TestEqual("gold reason", Error, FString(TEXT("Недостаточно золота")));
 		TestEqual("counter unchanged", Expedition->CaptureState().HiresThisVisit, 0);
 		FExpeditionSaveState Setup = Expedition->CaptureState(); Setup.TownGold = 500;
 		while (Setup.Heroes.Num() < 6) { FHeroRecord H = Setup.Heroes[0]; H.HeroId = FGuid::NewGuid(); Setup.Heroes.Add(H); }

@@ -1,4 +1,5 @@
 #include "UI/BattleActionPanelWidget.h"
+#include "UI/DungeonControls.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -41,7 +42,15 @@ void UBattleActionPanelWidget::NativeOnInitialized()
 		UButton* Result = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), Name);
 		UTextBlock* Text = WidgetTree->ConstructWidget<UTextBlock>();
 		Text->SetText(Label); Text->SetMargin(FMargin(8.f));
-		Result->SetContent(Text); Parent->AddChildToVerticalBox(Result);
+		Result->SetContent(Text);
+		if (Name == TEXT("InteractButton") || Name == TEXT("EvacuateButton"))
+		{
+			auto* Host = WidgetTree->ConstructWidget<UDungeonButtonHost>();
+			Host->SetContent(Result);
+			Host->AttachButton(Result, false, true);
+			Parent->AddChildToVerticalBox(Host);
+		}
+		else Parent->AddChildToVerticalBox(Result);
 		return Result;
 	};
 	InteractButton = Button(Box, NSLOCTEXT("BattleActions", "Interact", "Взаимодействовать"), TEXT("InteractButton"));
@@ -214,11 +223,14 @@ void UBattleActionPanelWidget::Refresh()
 	}
 	ResourceText->SetText(FText::FromString(FString::Printf(TEXT("%s\nПеремещение: %s\nОбщее действие: %s\n%s\nEsc — отмена режима"), *Hero->GetDisplayName().ToString(),
 		Hero->CanMove() ? TEXT("доступно") : TEXT("потрачено"), Hero->CanAct() ? TEXT("доступно") : TEXT("потрачено"), *Mode)));
-	InteractButton->SetToolTipText(NSLOCTEXT("BattleActions", "InteractCost", "1 общее действие. Соседняя печать или тайник; перезарядка способностей не мешает."));
-	EvacuateButton->SetToolTipText(NSLOCTEXT("BattleActions", "EvacuateCost", "1 общее действие. Герой должен стоять в доступной зоне. Вход в зону сам по себе не эвакуирует."));
 	const bool bConfirm = Selection->GetState() == ESelectionState::ConfirmEvacuation;
-	InteractButton->SetIsEnabled(!bConfirm && Selection->CanBeginInteraction());
-	EvacuateButton->SetIsEnabled(!bConfirm && Selection->CanBeginEvacuation());
+	auto Action = [bConfirm](UButton* Button, const FString& Details, EBattleActionResult Check)
+	{
+		Button->SetIsEnabled(!bConfirm && Check == EBattleActionResult::Success);
+		CastChecked<UDungeonButtonHost>(Button->GetParent())->SetHint({Details, FDungeonHint::Explain(Check)});
+	};
+	Action(InteractButton, TEXT("1 общее действие • активировать соседнюю печать или открыть тайник"), Selection->CheckInteraction());
+	Action(EvacuateButton, TEXT("1 общее действие • покинуть поле из зоны эвакуации"), Selection->CheckEvacuation());
 	ConfirmationPanel->SetVisibility(bConfirm ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	ActionBox->SetVisibility(bConfirm ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
 	if (!bConfirm) { return; }

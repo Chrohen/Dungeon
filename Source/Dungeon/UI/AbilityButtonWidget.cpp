@@ -51,6 +51,7 @@ EAbilityButtonState UAbilityButtonWidget::GetButtonState(const AHeroUnit& Hero, 
 
 FText UAbilityButtonWidget::MakeTooltipText(const FResolvedAbility& Ability)
 {
+	if (!Ability.Definition) return FText::GetEmpty();
 	TArray<FText> Lines;
 	if (const UAbilityDefinition* Definition = Ability.Definition)
 	{
@@ -90,6 +91,7 @@ void UAbilityButtonWidget::Refresh()
 	if (Unit == nullptr || !Unit->GetAbilities().IsValidIndex(AbilityIndex))
 	{
 		State = EAbilityButtonState::Unavailable;
+		Host->SetHint({});
 		Host->bSelected = false;
 		Button->SetIsEnabled(false);
 		CooldownText->SetVisibility(ESlateVisibility::Collapsed);
@@ -117,7 +119,17 @@ void UAbilityButtonWidget::Refresh()
 		CooldownText->SetVisibility(ESlateVisibility::Collapsed);
 	}
 
-	Host->SetToolTipText(MakeTooltipText(Ability.Ability));
+	FString Reason;
+	if (!bClickable && BoundBattle.IsValid())
+		Reason = FDungeonHint::Explain(BoundBattle->ValidateHeroAction(Unit));
+	if (State == EAbilityButtonState::Cooldown)
+	{
+		if (!Reason.IsEmpty()) Reason += TEXT("\n");
+		Reason += FString::Printf(TEXT("Ходов до готовности: %d"), Ability.RemainingCooldown);
+	}
+	Host->SetHint(Ability.Ability.Definition
+		? FDungeonHint{MakeTooltipText(Ability.Ability).ToString() + TEXT("\n1 общее действие"), Reason}
+		: FDungeonHint{});
 }
 
 void UAbilityButtonWidget::NativeOnInitialized()

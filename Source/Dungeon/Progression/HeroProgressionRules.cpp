@@ -16,10 +16,12 @@ namespace
 	}
 	FLearnedAbilityRecord* Learned(FHeroRecord& Hero, FName Id)
 	{ return Hero.LearnedAbilities.FindByPredicate([Id](const FLearnedAbilityRecord& A) { return A.AbilityId == Id; }); }
-	bool ApplyPurchase(FHeroRecord& Hero, const UHeroProgressionConfig& Config, FName Id)
+	bool ApplyPurchase(FHeroRecord& Hero, const UHeroProgressionConfig& Config, FName Id, FString* Reason = nullptr)
 	{
+		auto Reject = [Reason](const TCHAR* Message) { if (Reason) *Reason = Message; return false; };
 		const FHeroAcquisition* A = Config.FindAcquisition(Id);
-		if (!A || Hero.UnspentPoints <= 0) { return false; }
+		if (!A) return Reject(TEXT("Приобретение отсутствует в каталоге"));
+		if (Hero.UnspentPoints <= 0) return Reject(TEXT("Недостаточно очков развития"));
 		const bool bHealth = A->Kind == EHeroAcquisitionKind::Health;
 		const bool bMovement = A->Kind == EHeroAcquisitionKind::Movement;
 		if (bHealth || bMovement)
@@ -27,26 +29,26 @@ namespace
 			int32 Count = 0;
 			for (FName Prior : Hero.AcquisitionIds)
 			{ if (Config.FindAcquisition(Prior)->Kind == A->Kind) { ++Count; } }
-			if (Count >= (bHealth ? 2 : 1)) { return false; }
+			if (Count >= (bHealth ? 2 : 1)) return Reject(TEXT("Достигнут предел покупок"));
 			if (bHealth) { ++Hero.MaxHealth; } else { ++Hero.MovementBonus; }
 		}
 		else
 		{
-			if (Hero.AcquisitionIds.Contains(Id)) { return false; }
+			if (Hero.AcquisitionIds.Contains(Id)) return Reject(TEXT("Уже приобретено"));
 			if (A->Step > 1)
 			{
 				const FHeroAcquisition* Previous = Config.FindStep(A->DirectionId, A->Step - 1);
-				if (!Previous || !Hero.AcquisitionIds.Contains(Previous->AcquisitionId)) { return false; }
+				if (!Previous || !Hero.AcquisitionIds.Contains(Previous->AcquisitionId)) return Reject(TEXT("Требуется предыдущий ранг"));
 			}
 			if (A->Kind == EHeroAcquisitionKind::LearnAbility)
 			{
-				if (Learned(Hero, A->AbilityId)) { return false; }
+				if (Learned(Hero, A->AbilityId)) return Reject(TEXT("Способность уже изучена"));
 				Hero.LearnedAbilities.AddDefaulted_GetRef().AbilityId = A->AbilityId;
 			}
 			else
 			{
 				FLearnedAbilityRecord* Ability = Learned(Hero, A->AbilityId);
-				if (!Ability || (A->Kind == EHeroAcquisitionKind::Specialization && !Hero.SpecializationId.IsNone())) { return false; }
+				if (!Ability || (A->Kind == EHeroAcquisitionKind::Specialization && !Hero.SpecializationId.IsNone())) return Reject(Ability ? TEXT("Специализация уже выбрана") : TEXT("Сначала изучите способность"));
 				Ability->UpgradeIds.Add(Id);
 				Ability->UpgradeIds.Sort(FNameLexicalLess());
 				if (A->Kind == EHeroAcquisitionKind::Specialization) { Hero.SpecializationId = Id; }
@@ -145,16 +147,16 @@ bool FHeroProgressionRules::Purchase(FHeroRecord& Hero, FName AcquisitionId, FSt
 	const UHeroProgressionConfig* Config = Catalog(Hero);
 	if (!Config || Hero.bPermanentlyDead || !IsValid(Hero)) { return RejectProgression(Error, TEXT("Invalid hero or missing class progression catalog.")); }
 	FHeroRecord Next = Hero;
-	if (!ApplyPurchase(Next, *Config, AcquisitionId))
-	{ return RejectProgression(Error, TEXT("Purchase requires a free point, preceding direction steps, an available stat increase and no conflicting specialization.")); }
+	if (!ApplyPurchase(Next, *Config, AcquisitionId, &Error)) { return false; }
 	Hero = MoveTemp(Next); return true;
 }
 
 bool FHeroProgressionRules::SetLoadout(FHeroRecord& Hero, const TArray<FName>& Slots, FString& Error)
 {
 	Error.Reset();
+	if (Slots.Num() == 2 && Hero.OpenAbilitySlots == 1) return RejectProgression(Error, LockedSlotReason);
 	if (!Catalog(Hero) || Hero.bPermanentlyDead || !IsValid(Hero) || !ValidSlots(Hero, Slots))
-	{ return RejectProgression(Error, TEXT("Loadout requires distinct learned class abilities in open slots.")); }
+	{ return RejectProgression(Error, TEXT("В открытых слотах должны быть разные изученные способности.")); }
 	Hero.AbilitySlots = Slots; return true;
 }
 
@@ -162,7 +164,7 @@ bool FHeroProgressionRules::PreviewRespec(const FHeroRecord& Hero, FHeroRespecPr
 {
 	Error.Reset(); Out = {};
 	if (!Catalog(Hero) || Hero.bPermanentlyDead || !IsValid(Hero) || Hero.AcquisitionIds.IsEmpty())
-	{ return RejectProgression(Error, TEXT("Respec requires a living hero with spent points.")); }
+	{ return RejectProgression(Error, TEXT("Для сброса нужен живой герой с потраченными очками.")); }
 	Out.ReturnedPoints = Hero.AcquisitionIds.Num();
 	Out.ResultingUnspentPoints = Hero.UnspentPoints + Out.ReturnedPoints;
 	Out.Price = int64(20) * Out.ReturnedPoints; return true;
@@ -172,7 +174,7 @@ bool FHeroProgressionRules::Respec(FHeroRecord& Hero, int64& TownGold, FString& 
 {
 	FHeroRespecPreview Preview;
 	if (!PreviewRespec(Hero, Preview, Error)) { return false; }
-	if (TownGold < Preview.Price) { return RejectProgression(Error, TEXT("Not enough town gold for respec.")); }
+	if (TownGold < Preview.Price) { return RejectProgression(Error, TEXT("Недостаточно золота для сброса.")); }
 	FHeroRecord Next = Hero;
 	const TArray<FName> PreviousSlots = Next.AbilitySlots;
 	Initialize(Next);

@@ -124,6 +124,7 @@ void FHeroProgressionSpec::Define()
 	It("enforces sequence, class, points, duplicate purchases and one specialization", [this]()
 	{
 		TestFalse(TEXT("cannot skip step"), FHeroProgressionRules::Purchase(Hero, TEXT("Mage.Kinetic.2"), Error));
+		TestEqual(TEXT("Rank reason"), Error, FString(TEXT("Требуется предыдущий ранг")));
 		TestFalse(TEXT("cannot buy another class"), FHeroProgressionRules::Purchase(Hero, TEXT("Knight.Warden.1"), Error));
 		Steps(Hero, TEXT("Mage.Kinetic"), 4); Steps(Hero, TEXT("Mage.Pyromancer"), 3);
 		TestFalse(TEXT("cannot repeat learning"), FHeroProgressionRules::Purchase(Hero, TEXT("Mage.Kinetic.1"), Error));
@@ -146,9 +147,11 @@ void FHeroProgressionSpec::Define()
 	{
 		Hero.ExperienceSixths = 0; Hero.Level = 1; Hero.OpenAbilitySlots = 1; FHeroProgressionRules::Initialize(Hero);
 		TestFalse(TEXT("no points at level one"), FHeroProgressionRules::Purchase(Hero, TEXT("Mage.Kinetic.1"), Error));
+		TestEqual(TEXT("Point reason"), Error, FString(TEXT("Недостаточно очков развития")));
 		FHeroProgressionRules::AddExperience(Hero, 4 * 6); Purchase(Hero, TEXT("Mage.Kinetic.1"));
 		TestTrue(TEXT("replace starter"), FHeroProgressionRules::SetLoadout(Hero, {TEXT("Impulse")}, Error));
 		TestFalse(TEXT("second slot locked"), FHeroProgressionRules::SetLoadout(Hero, {TEXT("Impulse"), TEXT("MagicProjectile")}, Error));
+		TestEqual(TEXT("Locked reason"), Error, FString(FHeroProgressionRules::LockedSlotReason));
 		FHeroProgressionRules::AddExperience(Hero, 5 * 6); Purchase(Hero, TEXT("Mage.Pyromancer.1"));
 		TestTrue(TEXT("two new abilities"), FHeroProgressionRules::SetLoadout(Hero, {TEXT("Fireball"), TEXT("Impulse")}, Error));
 		TestFalse(TEXT("duplicate forbidden"), FHeroProgressionRules::SetLoadout(Hero, {TEXT("Impulse"), TEXT("Impulse")}, Error));
@@ -314,6 +317,7 @@ void FHeroProgressionSpec::Define()
 			Actor = Battle->GetHeroes()[0]; TestEqual(TEXT("restored max HP"), Actor->GetMaxHealth(), 8); TestEqual(TEXT("restored movement"), Actor->GetMovePoints(), 6);
 			TestTrue(TEXT("ordered empty second slot"), !Actor->GetAbilities()[1].Ability.Definition);
 			TestEqual(TEXT("empty slot button disabled"), UAbilityButtonWidget::GetButtonState(*Actor, 1, INDEX_NONE, true), EAbilityButtonState::Unavailable);
+			TestTrue(TEXT("No stale hint after loading empty slot"), UAbilityButtonWidget::MakeTooltipText(Actor->GetAbilities()[1].Ability).IsEmpty());
 			TestEqual(TEXT("result retains historical max HP"), Saved->FloorResult.GetHeroes()[0].MaxHealth, 7);
 			Saved->Units[0].Abilities[0].Ability.Cooldown = 99;
 			TestFalse(TEXT("tampered acquired parameters rejected"), UBattleSubsystem::ValidateSave(*Saved, Error));

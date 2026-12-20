@@ -1,4 +1,5 @@
 #include "UI/HeroProgressionWidget.h"
+#include "UI/DungeonControls.h"
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Components/Border.h"
@@ -79,10 +80,15 @@ void UHeroProgressionWidget::Label(const FString& Value)
 UProgressionButton* UHeroProgressionWidget::Choice(const FString& Value, EProgressionCommand Command, bool Enabled, const FString& Reason)
 {
 	auto* B = WidgetTree->ConstructWidget<UProgressionButton>(); B->Panel = this; B->Command = Command; B->HeroId = SelectedHero;
-	B->SetIsEnabled(Enabled && !bProcessing); B->SetToolTipText(FText::FromString(Reason));
+	B->SetIsEnabled(Enabled && !bProcessing);
+	auto* Host = WidgetTree->ConstructWidget<UDungeonButtonHost>();
+	Host->SetContent(B);
+	Host->AttachButton(B);
+	Host->SetHint({Value, Enabled ? FString() : !Reason.IsEmpty() ? Reason :
+		bPreview ? TEXT("Открыт предпросмотр сброса") : FString()});
 	auto* Text = WidgetTree->ConstructWidget<UTextBlock>(); Text->SetText(FText::FromString(Value));
 	Text->SetMargin(FMargin(6)); auto Font = Text->GetFont(); Font.Size = 16; Text->SetFont(Font);
-	B->SetContent(Text); Rows->AddChild(B); B->OnClicked.AddDynamic(B, &UProgressionButton::Choose); return B;
+	B->SetContent(Text); Rows->AddChild(Host); B->OnClicked.AddDynamic(B, &UProgressionButton::Choose); return B;
 }
 void UHeroProgressionWidget::Refresh()
 {
@@ -170,8 +176,19 @@ void UHeroProgressionWidget::Refresh()
 			if (Traits.bSafeAllyPull) { Label(TEXT("Притягивание союзников без урона столкновения")); }
 			if (Traits.WoundedDamageBonus) { Label(FString::Printf(TEXT("Урон по раненым: %+d"), Traits.WoundedDamageBonus)); }
 			if (Traits.CollisionDamageBonus) { Label(FString::Printf(TEXT("Урон столкновения: %+d"), Traits.CollisionDamageBonus)); }
-			Choice(A.Kind == EHeroAcquisitionKind::Specialization ? TEXT("Выбрать специализацию") : TEXT("Приобрести"),
-				EProgressionCommand::Purchase, CanBuy && !bPreview, Reason)->ItemId = A.AcquisitionId;
+			auto* Buy = Choice(A.Kind == EHeroAcquisitionKind::Specialization ? TEXT("Выбрать специализацию") : TEXT("Приобрести"),
+				EProgressionCommand::Purchase, CanBuy && !bPreview, Reason);
+			Buy->ItemId = A.AcquisitionId;
+			FString Info = A.DisplayName.ToString() + TEXT(" • 1 очко");
+			if (Previous) Info += TEXT("\nТребуется: ") + Previous->DisplayName.ToString();
+			for (const auto& Learned : Trial.LearnedAbilities)
+			{
+				if (Learned.AbilityId != A.AbilityId) continue;
+				FResolvedAbility Resolved;
+				if (FAbilityParams::ResolveLearned(*Config, Learned, Resolved, Reason))
+					Info += FString(CanBuy ? TEXT("\nПосле покупки\n") : TEXT("\nСейчас\n")) + UAbilityButtonWidget::MakeTooltipText(Resolved).ToString();
+			}
+			CastChecked<UDungeonButtonHost>(Buy->GetParent())->SetDetails(Info);
 		}
 	}
 	if (Page == 2)
@@ -179,11 +196,12 @@ void UHeroProgressionWidget::Refresh()
 		Label(TEXT("Оснащение • порядок слотов определяет порядок кнопок в бою"));
 		for (int32 SlotIndex = 0; SlotIndex < 2; ++SlotIndex)
 		{
-			if (SlotIndex >= H->OpenAbilitySlots) { Label(TEXT("[2] Заблокирован — откроется на уровне 3")); continue; }
+			if (SlotIndex >= H->OpenAbilitySlots) { Choice(TEXT("[2] Слот закрыт до уровня 3"), EProgressionCommand::Equip, false, FDungeonHint::Explain(EBattleActionResult::LockedAbilitySlot)); continue; }
 			FName Current = H->AbilitySlots.IsValidIndex(SlotIndex) ? H->AbilitySlots[SlotIndex] : NAME_None;
 			const auto* Entry = Config->FindAbility(Current);
 			Label(FString::Printf(TEXT("[%d] %s"), SlotIndex+1, Entry && Entry->Ability.Ability ? *Entry->Ability.Ability->DisplayName.ToString() : TEXT("Пустой слот")));
-			auto* Empty = Choice(TEXT("Снять способность"), EProgressionCommand::Equip, !bPreview); Empty->SlotIndex = SlotIndex;
+			auto* Empty = Choice(TEXT("Снять способность"), EProgressionCommand::Equip, !bPreview && !Current.IsNone(),
+				Current.IsNone() ? TEXT("Пустой слот") : FString()); Empty->SlotIndex = SlotIndex;
 			for (const auto& Learned : H->LearnedAbilities)
 			{
 				const auto* A = Config->FindAbility(Learned.AbilityId); if (!A || !A->Ability.Ability) { continue; }
@@ -193,16 +211,17 @@ void UHeroProgressionWidget::Refresh()
 				auto* B = Choice(A->Ability.Ability->DisplayName.ToString(), EProgressionCommand::Equip, Valid && !bPreview, Reason);
 				B->SlotIndex = SlotIndex; B->ItemId = Learned.AbilityId;
 				FResolvedAbility Resolved;
-				if (FAbilityParams::ResolveLearned(*Config, Learned, Resolved, Reason)) { B->SetToolTipText(UAbilityButtonWidget::MakeTooltipText(Resolved)); }
+				if (FAbilityParams::ResolveLearned(*Config, Learned, Resolved, Reason)) { CastChecked<UDungeonButtonHost>(B->GetParent())->SetDetails(UAbilityButtonWidget::MakeTooltipText(Resolved).ToString()); }
 			}
 		}
-		Choice(TEXT("Поменять слоты местами"), EProgressionCommand::Swap, H->OpenAbilitySlots == 2 && !bPreview);
+		Choice(TEXT("Поменять слоты местами"), EProgressionCommand::Swap, H->OpenAbilitySlots == 2 && !bPreview,
+			H->OpenAbilitySlots < 2 ? FDungeonHint::Explain(EBattleActionResult::LockedAbilitySlot) : FString());
 	}
 
 	if (bPreview && CanPreview)
 	{
 		Label(FString::Printf(TEXT("Полный сброс: %lld золота (в городе %lld). Вернётся %d очков; свободных станет %d.\nУлучшения и специализация будут сняты; останется стартовая способность. Порядок слотов сохраняется."), Preview.Price, E->GetTownGold(), Preview.ReturnedPoints, Preview.ResultingUnspentPoints));
-		Choice(TEXT("Подтвердить сброс"), EProgressionCommand::Confirm, E->GetTownGold() >= Preview.Price, TEXT("Требуется достаточно золота"));
+		Choice(TEXT("Подтвердить сброс"), EProgressionCommand::Confirm, E->GetTownGold() >= Preview.Price, TEXT("Недостаточно золота для сброса."));
 		Choice(TEXT("Отмена сброса"), EProgressionCommand::Cancel);
 	}
 }

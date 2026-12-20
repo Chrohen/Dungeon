@@ -1,4 +1,5 @@
 #include "UI/BattleHUDWidget.h"
+#include "UI/DungeonTooltip.h"
 #include "Battle/BattleSubsystem.h"
 #include "Components/Button.h"
 #include "Components/TextBlock.h"
@@ -101,6 +102,8 @@ void UBattleHUDWidget::OnEndTurnClicked()
 
 void UBattleHUDWidget::OnPhaseChanged(EBattlePhase OldPhase, EBattlePhase NewPhase)
 {
+	if (auto* Service = UDungeonTooltipService::Get(this)) Service->Cancel();
+	UnitTooltip->SetUnit(nullptr);
 	UpdatePhase(NewPhase);
 }
 
@@ -136,6 +139,8 @@ void UBattleHUDWidget::OnBattleStarted()
 
 void UBattleHUDWidget::OnSelectionChanged(ESelectionState State, AHeroUnit* Hero, int32 AbilityIndex)
 {
+	if (auto* Service = UDungeonTooltipService::Get(this)) Service->Cancel();
+	if (BoundSelection.IsValid()) OnHoveredUnitChanged(BoundSelection->GetHoverTarget().Unit.Get());
 	if (BoundBattle.IsValid()) { UpdatePhase(BoundBattle->GetCurrentPhase()); }
 	// Панели подписаны сами; здесь им передаётся выбранный герой, кнопки способностей ловят выбор способности сами
 	HeroPanel->SetHero(Hero);
@@ -144,7 +149,9 @@ void UBattleHUDWidget::OnSelectionChanged(ESelectionState State, AHeroUnit* Hero
 
 void UBattleHUDWidget::OnHoveredUnitChanged(ADungeonUnit* Unit)
 {
-	UnitTooltip->SetUnit(Unit);
+	if (!Unit && BoundSelection.IsValid() && BoundSelection->GetHoverTarget().ObjectId != INDEX_NONE)
+		UnitTooltip->SetObject(BoundSelection->GetHoverTarget().ObjectId);
+	else UnitTooltip->SetUnit(Unit);
 }
 
 void UBattleHUDWidget::UpdatePhase(EBattlePhase Phase)

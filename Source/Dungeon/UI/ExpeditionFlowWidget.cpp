@@ -112,7 +112,7 @@ UExpeditionChoiceButton* UExpeditionFlowWidget::Button(UPanelWidget* Parent, con
 	UDungeonButtonHost* Host = WidgetTree->ConstructWidget<UDungeonButtonHost>();
 	Host->SetContent(B);
 	Host->AttachButton(B, Action == EExpeditionUIAction::ConfirmDeparture);
-	Host->SetToolTipText(FText::FromString(Reason));
+	Host->SetHint({Caption, Reason});
 	UTextBlock* Label = Text(B, Caption);
 	if (Portrait && Portrait->Icon)
 	{
@@ -206,8 +206,14 @@ void UExpeditionFlowWidget::BuildTown()
 			const FResolvedAbility* Resolved = Loadout.IsValidIndex(LayoutSlot) ? &Loadout[LayoutSlot].Ability : nullptr;
 			const UAbilityDefinition* Ability = Resolved ? Resolved->Definition.Get() : nullptr;
 			UTextBlock* Label = Text(Hero, FString::Printf(TEXT("[ %d ] %s"), LayoutSlot + 1,
-				LayoutSlot >= H->OpenAbilitySlots ? TEXT("Откроется на уровне 3") : Ability ? *Ability->DisplayName.ToString() : TEXT("Не назначено")));
-			if (Ability && LayoutSlot < H->OpenAbilitySlots) { Label->SetToolTipText(UAbilityButtonWidget::MakeTooltipText(*Resolved)); }
+				LayoutSlot >= H->OpenAbilitySlots ? FHeroProgressionRules::LockedSlotReason : Ability ? *Ability->DisplayName.ToString() : TEXT("Не назначено")));
+			Label->RemoveFromParent();
+			auto* SlotHost = WidgetTree->ConstructWidget<UDungeonButtonHost>();
+			SlotHost->SetBrushColor(FLinearColor::Transparent);
+			SlotHost->SetContent(Label);
+			SlotHost->SetDetails(Ability && LayoutSlot < H->OpenAbilitySlots
+				? UAbilityButtonWidget::MakeTooltipText(*Resolved).ToString() : Label->GetText().ToString());
+			Hero->AddChild(SlotHost);
 		}
 		const bool InParty = State.SelectedHeroIds.Contains(H->HeroId);
 		const FString Reason = !InParty && E->GetVacantPartySlots() == 0 ? TEXT("В отряде уже 3 героя") : FString();
@@ -240,6 +246,9 @@ void UExpeditionFlowWidget::BuildTown()
 		const FString Reason = E->GetHireUnavailableReason(Def);
 		UExpeditionChoiceButton* Hire = Button(Right, TEXT("Нанять: ") + (Def ? Def->DisplayName.ToString() : TEXT("Класс не назначен")),
 			EExpeditionUIAction::Hire, Reason.IsEmpty() && !bConfirmingDeparture, Reason, Def); Hire->HireClass = Def;
+		CastChecked<UDungeonButtonHost>(Hire->GetParent())->SetHint({
+			FString::Printf(TEXT("Цена: %d золота • Осталось наймов: %d"), E->GetHirePrice(), 2 - State.HiresThisVisit),
+			Reason.IsEmpty() && bConfirmingDeparture ? TEXT("Завершите подтверждение выхода") : Reason});
 		if (!Reason.IsEmpty()) { Text(Right, Reason, 14); }
 	}
 	if (!HireError.IsEmpty()) { Text(Right, HireError); }
@@ -250,7 +259,7 @@ void UExpeditionFlowWidget::BuildTown()
 	if (!DepartureError.IsEmpty()) { Text(Rows, DepartureError); }
 	Text(StartButton, TEXT("В подземелье"), 20); Rows->AddChild(StartHost);
 	StartButton->SetIsEnabled(!bProcessing && !bConfirmingDeparture && Reason.IsEmpty());
-	StartHost->SetToolTipText(FText::FromString(Reason));
+	StartHost->SetHint({TEXT("Отправиться"), Reason});
 	if (bConfirmingDeparture)
 	{
 		Text(Rows, FString::Printf(TEXT("Неполный состав: свободных мест — %d, героев в резерве — %d. Отправиться?"), E->GetVacantPartySlots(), Reserve.Num()));
@@ -291,7 +300,7 @@ void UExpeditionFlowWidget::BuildPreparation()
 		Text(Body, Line);
 	};
 	Zone(TEXT("Вход:"), B->GetEvacuationState().EntranceTiles); Zone(TEXT("Выход:"), B->GetEvacuationState().ExitTiles);
-	StartHost->SetToolTipText(FText::GetEmpty());
+	StartHost->SetHint({});
 	Text(StartButton, TEXT("Начать бой"), 20); Rows->AddChild(StartHost); StartButton->SetIsEnabled(!bProcessing);
 }
 

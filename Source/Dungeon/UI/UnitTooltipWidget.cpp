@@ -1,14 +1,13 @@
 #include "UI/UnitTooltipWidget.h"
-#include "UI/BattleScenarioWidget.h"
+#include "UI/DungeonTooltip.h"
+#include "Input/BattleSelectionComponent.h"
 #include "Battle/BattleSubsystem.h"
-#include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
 #include "Components/SizeBox.h"
-#include "Components/CanvasPanelSlot.h"
 #include "Components/TextBlock.h"
 #include "Data/AbilityDefinition.h"
 #include "Data/UnitDefinition.h"
@@ -20,6 +19,9 @@
 
 void UUnitTooltipWidget::SetUnit(ADungeonUnit* InUnit)
 {
+	ObjectId = INDEX_NONE;
+	if (Unit.Get() != InUnit || !InUnit || !InUnit->IsAlive())
+		if (auto* Service = UDungeonTooltipService::Get(this)) Service->Cancel(this);
 	if (InUnit == nullptr || !InUnit->IsAlive())
 	{
 		Unit.Reset();
@@ -32,11 +34,9 @@ void UUnitTooltipWidget::SetUnit(ADungeonUnit* InUnit)
 	{
 		auto* Texture = InUnit->Definition ? InUnit->Definition->Icon.Get() : nullptr;
 		DungeonUI::SetIcon(Portrait, Texture);
-		if (!Texture) { Portrait->SetVisibility(ESlateVisibility::Collapsed); }
+		Portrait->SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 	Refresh();
-	UpdatePosition();
-	SetVisibility(ESlateVisibility::HitTestInvisible);
 }
 
 ADungeonUnit* UUnitTooltipWidget::GetUnit() const
@@ -94,6 +94,8 @@ void UUnitTooltipWidget::Refresh()
 	{
 		IntentText->SetVisibility(ESlateVisibility::Collapsed);
 	}
+	if (auto* Service = UDungeonTooltipService::Get(this))
+		Service->Request(this, {Forecast(FBattleTargetRef::Unit(Target->UnitId), Target->GridPosition), {}}, true, UnitDetails);
 }
 
 int32 UUnitTooltipWidget::GetIntentDamage(const FIntentView& View)
@@ -137,6 +139,9 @@ void UUnitTooltipWidget::NativeConstruct()
 		UWidget* Details = Border->GetContent();
 		auto* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
 		Border->SetContent(Row);
+		UnitDetails = Row;
+		NameText->SetWrapTextAt(300);
+		IntentText->SetWrapTextAt(300);
 		Portrait = WidgetTree->ConstructWidget<UImage>();
 		auto* Box = WidgetTree->ConstructWidget<USizeBox>();
 		Box->SetWidthOverride(72.f);
@@ -153,6 +158,8 @@ void UUnitTooltipWidget::NativeConstruct()
 		BoundBattle = Battle;
 		Battle->OnUnitChanged.AddDynamic(this, &UUnitTooltipWidget::OnUnitChanged);
 		Battle->OnIntentsChanged.AddDynamic(this, &UUnitTooltipWidget::OnIntentsChanged);
+		Battle->OnObjectChanged.AddDynamic(this, &UUnitTooltipWidget::OnObjectChanged);
+		Battle->OnObjectDestroyed.AddDynamic(this, &UUnitTooltipWidget::OnObjectChanged);
 	}
 	else
 	{
@@ -169,20 +176,13 @@ void UUnitTooltipWidget::NativeDestruct()
 	{
 		Battle->OnUnitChanged.RemoveDynamic(this, &UUnitTooltipWidget::OnUnitChanged);
 		Battle->OnIntentsChanged.RemoveDynamic(this, &UUnitTooltipWidget::OnIntentsChanged);
+		Battle->OnObjectChanged.RemoveDynamic(this, &UUnitTooltipWidget::OnObjectChanged);
+		Battle->OnObjectDestroyed.RemoveDynamic(this, &UUnitTooltipWidget::OnObjectChanged);
 	}
+	if (auto* Service = UDungeonTooltipService::Get(this)) Service->Cancel(this);
 	BoundBattle.Reset();
 
 	Super::NativeDestruct();
-}
-
-void UUnitTooltipWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
-{
-	Super::NativeTick(MyGeometry, InDeltaTime);
-
-	if (Unit.IsValid())
-	{
-		UpdatePosition();
-	}
 }
 
 void UUnitTooltipWidget::OnUnitChanged(ADungeonUnit* Changed)
@@ -205,28 +205,42 @@ void UUnitTooltipWidget::OnIntentsChanged()
 	Refresh();
 }
 
-void UUnitTooltipWidget::UpdatePosition()
+FString UUnitTooltipWidget::Forecast(FBattleTargetRef Target, FIntPoint Tile) const
 {
-	UCanvasPanelSlot* CanvasSlot = Cast<UCanvasPanelSlot>(Slot);
-	if (CanvasSlot == nullptr)
-	{
-		return;
-	}
+	auto* Selection = DungeonUI::GetSelection(*this);
+	FAbilityOutcome Outcome;
+	if (!Selection || !BoundBattle.IsValid() || Selection->GetState() != ESelectionState::Aiming ||
+		!BoundBattle->PreviewAbility(Selection->GetSelectedHero(), Selection->GetSelectedAbility(),
+			Selection->HasAbilityTarget() ? Selection->GetAbilityTarget() : Tile, Outcome, Selection->GetAbilityUseOptions())) return {};
+	return FString::Printf(TEXT("Прогноз урона: %d"), Outcome.GetDamageTo(Target));
+}
 
-	// Координаты окна с учётом масштаба DPI
-	FVector2D Position = UWidgetLayoutLibrary::GetMousePositionOnViewport(this) + CursorOffset;
-	const FVector2D ViewportSize = UWidgetLayoutLibrary::GetViewportSize(this) / FMath::Max(UWidgetLayoutLibrary::GetViewportScale(this), KINDA_SMALL_NUMBER);
-	const FVector2D Size = GetDesiredSize();
-	Position.X = FMath::Clamp(Position.X, 0.0, FMath::Max(ViewportSize.X - Size.X, 0.0));
-	Position.Y = FMath::Clamp(Position.Y, 0.0, FMath::Max(ViewportSize.Y - Size.Y, 0.0));
-	// The scenario panel lives on a higher viewport layer than the battle HUD.
-	using FPanel = UBattleScenarioWidget;
-	const double PanelLeft = ViewportSize.X - FPanel::RightInset - FPanel::PanelWidth;
-	if (BoundBattle.IsValid() && BoundBattle->GetFloorDefinition() &&
-		Position.Y < FPanel::TopInset + FPanel::PanelHeight && Position.Y + Size.Y > FPanel::TopInset &&
-		Position.X + Size.X > PanelLeft)
+void UUnitTooltipWidget::OnObjectChanged(int32 Id)
+{
+	if (Id == ObjectId) SetObject(Id);
+}
+
+void UUnitTooltipWidget::SetObject(int32 Id)
+{
+	SetUnit(nullptr);
+	const auto* Object = BoundBattle.IsValid() ? BoundBattle->FindObjectById(Id) : nullptr;
+	if (!Object || Object->bDestroyed) return;
+	ObjectId = Id;
+	FString Info;
+	switch (Object->Type)
 	{
-		Position.X = FMath::Max(0., FMath::Min(PanelLeft, Position.X - CursorOffset.X) - Size.X - CursorOffset.X);
+	case EObjectiveObjectType::Seal: Info = Object->bActivated ? TEXT("Печать активирована") : TEXT("Печать"); break;
+	case EObjectiveObjectType::Cache: Info = Object->bOpened ? TEXT("Тайник открыт") : TEXT("Тайник"); break;
+	case EObjectiveObjectType::Source: Info = TEXT("Источник"); break;
+	case EObjectiveObjectType::Mechanism: Info = TEXT("Механизм"); break;
 	}
-	CanvasSlot->SetPosition(Position);
+	if (Object->bDamageable) Info += FString::Printf(TEXT(" • %d/%d HP"), Object->Health, Object->MaxHealth);
+	FString Reason = Forecast(FBattleTargetRef::Object(Id), Object->Position);
+	if (auto* Selection = DungeonUI::GetSelection(*this); Selection && Reason.IsEmpty() &&
+		(Object->Type == EObjectiveObjectType::Seal || Object->Type == EObjectiveObjectType::Cache))
+	{
+		Reason = FDungeonHint::Explain(BoundBattle->CanInteract(Selection->GetSelectedHero(), Id));
+		if (Reason.IsEmpty()) Reason = TEXT("Взаимодействие • 1 общее действие");
+	}
+	if (auto* Service = UDungeonTooltipService::Get(this)) Service->Request(this, {Info, Reason}, true);
 }

@@ -19,6 +19,11 @@ public:
 		ChildSlot[Args._Content.Widget];
 	}
 
+	virtual bool SupportsKeyboardFocus() const override
+	{
+		return Owner.IsValid() && Owner->Button && !Owner->Button->GetIsEnabled();
+	}
+
 	virtual FVector2D ComputeDesiredSize(float Scale) const override
 	{
 		const float Min = Owner.IsValid() ? Owner->Theme.MinButtonSize : 0;
@@ -27,11 +32,25 @@ public:
 
 	virtual void Tick(const FGeometry&, double, float Delta) override
 	{
-		if (!Owner.IsValid() || !Owner->Button) return;
+		if (!Owner.IsValid()) return;
+		const bool Over = IsHovered();
+		const bool Focused = HasKeyboardFocus() || (Owner->Button && Owner->Button->HasKeyboardFocus());
+		if (Over != WasHovered || Focused != WasFocused || Revision != Owner->Revision)
+		{
+			if (auto* Service = UDungeonTooltipService::Get(Owner.Get()))
+			{
+				if (Over || Focused) Service->Request(Owner.Get(), Owner->Hint);
+				else Service->Cancel(Owner.Get());
+			}
+			WasHovered = Over;
+			WasFocused = Focused;
+			Revision = Owner->Revision;
+		}
+		if (!Owner->Button) return;
 		const UButton& Button = *Owner->Button;
 		const bool Active = Button.GetIsEnabled() && !Owner->bBusy;
 		const float Speed = 1.f / Owner->Theme.TransitionSeconds;
-		bool Hovered = IsHovered(), Pressed = Button.IsPressed(), Focus = Button.HasKeyboardFocus();
+		bool Hovered = IsHovered(), Pressed = Button.IsPressed(), Focus = Focused;
 #if WITH_DEV_AUTOMATION_TESTS
 		Hovered |= Owner->PreviewHover;
 		Pressed |= Owner->PreviewPress;
@@ -103,6 +122,8 @@ private:
 	TWeakObjectPtr<UDungeonButtonHost> Owner;
 	FSlateRoundedBoxBrush Fill{FLinearColor::White, 4.f};
 	float Hover = 0, Press = 0;
+	uint32 Revision = 0;
+	bool WasHovered = false, WasFocused = false;
 	bool bFocus = false, bSelected = false, bBusy = false;
 };
 
@@ -128,6 +149,12 @@ void UDungeonButtonHost::AttachButton(UButton* Target, bool bPrimary, bool bComp
 	if (bCompact) Style.SetNormalPadding(FMargin(2)).SetPressedPadding(FMargin(2));
 	Button->SetStyle(Style);
 	Button->OnClicked.AddUniqueDynamic(this, &UDungeonButtonHost::Dispatch);
+}
+
+void UDungeonButtonHost::ReleaseSlateResources(bool bReleaseChildren)
+{
+	if (auto* Service = UDungeonTooltipService::Get(this)) Service->Cancel(this);
+	Super::ReleaseSlateResources(bReleaseChildren);
 }
 
 void UDungeonButtonHost::Dispatch()

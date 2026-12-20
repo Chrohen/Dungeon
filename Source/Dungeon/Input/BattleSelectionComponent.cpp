@@ -239,7 +239,7 @@ void UBattleSelectionComponent::HandleHover(const FCursorTarget& Target)
 	}
 
 	// 2. Сменился юнит под курсором
-	const bool bUnitChanged = LastHover.Unit != Target.Unit;
+	const bool bUnitChanged = LastHover.Unit != Target.Unit || LastHover.ObjectId != Target.ObjectId;
 	LastHover = Target;
 	if (bUnitChanged)
 	{
@@ -639,23 +639,37 @@ bool UBattleSelectionComponent::IsActionMode() const
 		|| State == ESelectionState::Evacuating || State == ESelectionState::ConfirmEvacuation;
 }
 
-bool UBattleSelectionComponent::CanBeginInteraction() const
+EBattleActionResult UBattleSelectionComponent::CheckInteraction() const
 {
 	const UBattleSubsystem* Battle = GetBattle();
-	if (Battle == nullptr || !SelectedHero.IsValid()) { return false; }
-	return Battle->GetObjects().ContainsByPredicate([&](const FObjectiveObjectState& Object)
+	if (!Battle || !SelectedHero.IsValid()) return EBattleActionResult::InvalidUnit;
+	auto Result = Battle->CanInteract(SelectedHero.Get(), INDEX_NONE);
+	for (const auto& Object : Battle->GetObjects())
 	{
-		return Battle->CanInteract(SelectedHero.Get(), Object.ObjectId) == EBattleActionResult::Success;
-	});
+		const auto Check = Battle->CanInteract(SelectedHero.Get(), Object.ObjectId);
+		if (Check == EBattleActionResult::Success) return Check;
+		if (Object.Type == EObjectiveObjectType::Seal || Object.Type == EObjectiveObjectType::Cache)
+			Result = Check;
+	}
+	return Result;
+}
+
+EBattleActionResult UBattleSelectionComponent::CheckEvacuation() const
+{
+	const UBattleSubsystem* Battle = GetBattle();
+	if (!Battle || !SelectedHero.IsValid()) return EBattleActionResult::InvalidUnit;
+	FEvacuationConfirmation Confirmation;
+	return Battle->BuildEvacuationConfirmation(SelectedHero.Get(), Battle->GetEvacuationDirectionAt(SelectedHero->GridPosition), Confirmation);
+}
+
+bool UBattleSelectionComponent::CanBeginInteraction() const
+{
+	return CheckInteraction() == EBattleActionResult::Success;
 }
 
 bool UBattleSelectionComponent::CanBeginEvacuation() const
 {
-	const UBattleSubsystem* Battle = GetBattle();
-	if (Battle == nullptr || !SelectedHero.IsValid()) { return false; }
-	FEvacuationConfirmation Confirmation;
-	return Battle->BuildEvacuationConfirmation(SelectedHero.Get(), Battle->GetEvacuationDirectionAt(SelectedHero->GridPosition), Confirmation)
-		== EBattleActionResult::Success;
+	return CheckEvacuation() == EBattleActionResult::Success;
 }
 
 void UBattleSelectionComponent::BeginInteraction()

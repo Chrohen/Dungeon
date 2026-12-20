@@ -13,6 +13,10 @@
 #include "UI/ExpeditionFlowWidget.h"
 #include "UI/HeroProgressionWidget.h"
 #include "UI/UIUtils.h"
+#include "UI/DungeonTooltip.h"
+#include "Core/BattlePlayerController.h"
+#include "Input/BattleSelectionComponent.h"
+#include "Units/HeroUnit.h"
 #include "Battle/BattleSubsystem.h"
 #include "Expedition/ExpeditionSubsystem.h"
 #include "ShaderCompiler.h"
@@ -113,6 +117,46 @@ public:
 			Test->TestEqual(TEXT("no modal after battle starts"), Panels().Num(), 0);
 			Test->TestNull(TEXT("cannot open during combat"), UHeroProgressionWidget::Open(PC));
 			Capture(TEXT("04-battle.png"));
+		}
+		else if (Stage >= 4 && Stage <= 7)
+		{
+			if (Stage == 4 && !Battle->IsPlayerTurn() && FPlatformTime::Seconds() - Last < 10) return false;
+			auto* Controller = CastChecked<ABattlePlayerController>(PC);
+			auto* Selection = Controller->GetSelection();
+			auto* Tips = World->GetSubsystem<UDungeonTooltipService>();
+			if (Battle->GetHeroes().IsEmpty() || Battle->GetObjects().IsEmpty())
+			{
+				Test->AddError(TEXT("Missing battle targets"));
+				return true;
+			}
+			FCursorTarget Target;
+			Target.bOnGrid = true;
+			if (Stage == 4)
+			{
+				auto* Hero = Battle->GetHeroes()[0];
+				Target.Unit = Hero;
+				Target.Tile = Hero->GridPosition;
+				Selection->HandleSelect(Target);
+				Test->TestTrue(TEXT("Hero selected"), Selection->GetSelectedHero() == Hero);
+				Selection->HandleHover(Target);
+			}
+			else if (Stage == 5)
+			{
+				Test->TestNotNull(TEXT("Hero hover"), Tips->GetPopup());
+				Capture(TEXT("05-hero.png"));
+			}
+			else if (Stage == 6)
+			{
+				Target.ObjectId = Battle->GetObjects()[0].ObjectId;
+				Target.Tile = Battle->GetObjects()[0].Position;
+				Selection->HandleHover(Target);
+				Test->TestNull(TEXT("Reset on object change"), Tips->GetPopup());
+			}
+			else
+			{
+				Test->TestNotNull(TEXT("Object hover"), Tips->GetPopup());
+				Capture(TEXT("06-object.png"));
+			}
 		}
 		else { return true; }
 		++Stage; Last = FPlatformTime::Seconds(); return false;

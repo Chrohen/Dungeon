@@ -1,4 +1,5 @@
 #include "UI/HeroPanelWidget.h"
+#include "UI/DungeonControls.h"
 #include "Battle/BattleSubsystem.h"
 #include "Components/HorizontalBox.h"
 #include "Components/Image.h"
@@ -140,10 +141,14 @@ void UHeroPanelWidget::RebuildAbilityButtons()
 		{
 			UTextBlock* Placeholder = NewObject<UTextBlock>(this);
 			const FText Caption = Index >= Unit->OpenAbilitySlots
-				? NSLOCTEXT("HeroPanel", "LockedSlot", "Откроется на уровне 3")
+				? FText::FromString(FDungeonHint::Explain(EBattleActionResult::LockedAbilitySlot))
 				: NSLOCTEXT("HeroPanel", "EmptySlot", "Пустой слот");
-			Placeholder->SetText(Caption); Placeholder->SetToolTipText(Caption);
-			Placeholder->SetWrapTextAt(140.f); AbilitiesBox->AddChildToHorizontalBox(Placeholder);
+			Placeholder->SetText(Caption);
+			auto* SlotHost = NewObject<UDungeonButtonHost>(this);
+			SlotHost->SetBrushColor(FLinearColor::Transparent);
+			SlotHost->SetContent(Placeholder);
+			SlotHost->SetDetails(Caption.ToString());
+			Placeholder->SetWrapTextAt(140.f); AbilitiesBox->AddChildToHorizontalBox(SlotHost);
 			continue;
 		}
 		UAbilityButtonWidget* Button = CreateWidget<UAbilityButtonWidget>(this, AbilityButtonClass);

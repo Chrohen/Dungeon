@@ -21,6 +21,7 @@ struct DUNGEON_API FHeroProgressionRules
 	static void AddExperience(FHeroRecord& Hero, int64 AmountSixths);
 	static void Initialize(FHeroRecord& Hero);
 	static bool Purchase(FHeroRecord& Hero, FName AcquisitionId, FString& Error);
+	static constexpr const TCHAR* LockedSlotReason = TEXT("Слот закрыт до уровня 3");
 	static bool SetLoadout(FHeroRecord& Hero, const TArray<FName>& Slots, FString& Error);
 	static bool PreviewRespec(const FHeroRecord& Hero, FHeroRespecPreview& Out, FString& Error);
 	static bool Respec(FHeroRecord& Hero, int64& TownGold, FString& Error);

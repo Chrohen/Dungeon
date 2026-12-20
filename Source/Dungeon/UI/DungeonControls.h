@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/Border.h"
 #include "UI/DungeonUITheme.h"
+#include "UI/DungeonTooltip.h"
 #include "DungeonControls.generated.h"
 
 class UButton;
@@ -25,6 +26,10 @@ public:
 	UPROPERTY(BlueprintReadWrite, Category="Dungeon|UI")
 	bool bSelected = false;
 
+	void SetHint(const FDungeonHint& Data) { Hint = Data; ++Revision; }
+	void SetDetails(const FString& Details) { Hint.Details = Details; ++Revision; }
+	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
+
 	UPROPERTY(BlueprintReadOnly, Category="Dungeon|UI")
 	bool bBusy = false;
 
@@ -39,6 +44,8 @@ protected:
 
 private:
 	friend class SDungeonButtonBoundary;
+	FDungeonHint Hint;
+	uint32 Revision = 0;
 	UPROPERTY() TObjectPtr<UButton> Button;
 	UPROPERTY() FDungeonUIStyle Theme;
 	UFUNCTION() void Dispatch();

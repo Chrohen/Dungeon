@@ -65,6 +65,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Battle")
 	void ConfirmEvacuation(bool bAccepted);
 	const FEvacuationConfirmation& GetPendingEvacuation() const { return PendingEvacuation; }
+	const FCursorTarget& GetHoverTarget() const { return LastHover; }
+	EBattleActionResult CheckInteraction() const;
+	EBattleActionResult CheckEvacuation() const;
 	bool CanBeginInteraction() const;
 	bool CanBeginEvacuation() const;
 
