@@ -47,6 +47,7 @@ public:
 	FLinearColor MarkSpentColor = FLinearColor(0.25f, 0.25f, 0.25f, 1.f);
 
 protected:
+	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 

@@ -1,4 +1,7 @@
 #include "UI/BattleHUDWidget.h"
+#include "UI/BattleLayout.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "UI/DungeonTooltip.h"
 #include "Battle/BattleSubsystem.h"
 #include "Components/Button.h"
@@ -14,20 +17,50 @@
 #include "Units/DungeonUnit.h"
 #include "Units/HeroUnit.h"
 
+void UBattleHUDWidget::NativeOnInitialized()
+{
+	Super::NativeOnInitialized();
+	auto* Canvas = CastChecked<UCanvasPanel>(WidgetTree->RootWidget);
+	const auto Style = BattleLayout::Style(*this);
+	auto* Header = WidgetTree->ConstructWidget<UHorizontalBox>();
+	for (UTextBlock* Label : { PhaseText.Get(), TurnText.Get(), WaveText.Get() })
+	{
+		Label->RemoveFromParent();
+		Label->SetFont(Style.Body);
+		Label->SetColorAndOpacity(Label == PhaseText ? Style.Accent : Style.Text);
+		auto* Cell = Header->AddChildToHorizontalBox(Label);
+		Cell->SetVerticalAlignment(VAlign_Center);
+		Cell->SetPadding(FMargin(20, 0));
+	}
+	BattleLayout::Place(*Canvas, BattleLayout::Frame(*WidgetTree, Header, FMargin(16, 6)), {.5, 0}, {0, 0});
+	BattleLayout::Place(*Canvas, SquadPanel, {0, .5}, {12, -54});
+	BattleLayout::Place(*Canvas, HeroPanel, {0, 1}, {12, -6});
+
+	EndTurnButton->RemoveFromParent();
+	auto* End = WidgetTree->ConstructWidget<UDungeonButtonHost>();
+	End->SetContent(EndTurnButton);
+	End->AttachButton(EndTurnButton, true);
+	End->SetDetails(TEXT("Завершить ход отряда"));
+	auto* Caption = WidgetTree->ConstructWidget<UTextBlock>();
+	Caption->SetText(NSLOCTEXT("BattleHUD", "EndTurn", "Завершить ход"));
+	Caption->SetFont(Style.Heading);
+	Caption->SetColorAndOpacity(FSlateColor::UseForeground());
+	EndTurnButton->SetContent(Caption);
+	BattleLayout::Place(*Canvas, End, {1, 1}, {-12, -12});
+
+	ScenarioPanel = CreateWidget<UBattleScenarioWidget>(this);
+	ActionPanel = CreateWidget<UBattleActionPanelWidget>(this);
+	for (UUserWidget* Panel : { static_cast<UUserWidget*>(ScenarioPanel.Get()), static_cast<UUserWidget*>(ActionPanel.Get()) })
+	{
+		auto* Layer = Canvas->AddChildToCanvas(Panel);
+		Layer->SetAnchors(FAnchors(0, 0, 1, 1));
+		Layer->SetOffsets(FMargin(0));
+	}
+}
+
 void UBattleHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
-	if (GetOwningPlayer() != nullptr && ScenarioPanel == nullptr)
-	{
-		ScenarioPanel = CreateWidget<UBattleScenarioWidget>(GetOwningPlayer());
-		if (ScenarioPanel != nullptr) { ScenarioPanel->AddToViewport(10); }
-	}
-	if (GetOwningPlayer() != nullptr && ActionPanel == nullptr)
-	{
-		ActionPanel = CreateWidget<UBattleActionPanelWidget>(GetOwningPlayer());
-		if (ActionPanel != nullptr) { ActionPanel->AddToViewport(20); }
-	}
-
 	UBattleSubsystem* Battle = DungeonUI::GetBattle(*this);
 	if (Battle == nullptr)
 	{
@@ -66,8 +99,6 @@ void UBattleHUDWidget::NativeConstruct()
 
 void UBattleHUDWidget::NativeDestruct()
 {
-	if (ActionPanel != nullptr) { ActionPanel->RemoveFromParent(); ActionPanel = nullptr; }
-	if (ScenarioPanel != nullptr) { ScenarioPanel->RemoveFromParent(); ScenarioPanel = nullptr; }
 	if (UBattleSubsystem* Battle = BoundBattle.Get())
 	{
 		Battle->OnBattleStarted.RemoveDynamic(this, &UBattleHUDWidget::OnBattleStarted);

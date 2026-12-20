@@ -470,6 +470,7 @@ void FBattleScenarioSpec::Define()
 		TestEqual("not discarded", Battle->GetPendingSpawns().Num(), 1);
 		TestEqual("no monster yet", Battle->GetLivingMonsters().Num(), 0);
 		TestFalse("pending spawn prevents clearance", Battle->GetScenario().bForwardExitOpen);
+		TestTrue("HUD names the deferred queue", UBattleScenarioWidget::MakeSummary(*Battle).ToString().Contains(TEXT("Отложенная очередь (1)")));
 		TestEqual("original blocked cell retained", Battle->GetPendingSpawns()[0].LastBlockedTile, Reserved);
 		if (!SaveToDisk() || !LoadFromDisk()) { return; }
 		TestEqual("no arrival during deferral or restore", View->GetCueCount(), 0);

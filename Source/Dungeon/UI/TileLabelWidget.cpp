@@ -15,10 +15,13 @@ void UTileLabelWidget::ShowCollision(int32 Damage)
 void UTileLabelWidget::ShowObjectDamage(int32 Damage, bool bDestroyed, bool bObjectiveFailed)
 {
 	SetValue(Damage, DamageColor, false);
-	if (ValueText == nullptr || !bDestroyed) { return; }
+	if (!ValueText) return;
+	// Leave the object's multi-line HP and intent label above the damage number.
+	ValueText->SetRenderTranslation(FVector2D(0, 36));
+	if (!bDestroyed) return;
 	const FText Format = bObjectiveFailed
-		? NSLOCTEXT("Dungeon", "ObjectFailurePreview", "{0}\nDestruction\nObjective failed")
-		: NSLOCTEXT("Dungeon", "ObjectDestructionPreview", "{0}\nDestruction");
+		? NSLOCTEXT("Dungeon", "ObjectFailurePreview", "{0} • Провал задачи")
+		: NSLOCTEXT("Dungeon", "ObjectDestructionPreview", "{0} • Разрушение");
 	ValueText->SetText(FText::Format(Format, FText::AsNumber(Damage)));
 }
 
@@ -27,6 +30,7 @@ void UTileLabelWidget::SetValue(int32 Value, const FLinearColor& Color, bool bSh
 	// Элементы обязательны в WBP_TileLabel, но тесты создают наследника без дерева виджетов
 	if (ValueText != nullptr)
 	{
+		ValueText->SetRenderTranslation(FVector2D::ZeroVector);
 		ValueText->SetText(FText::AsNumber(Value));
 		ValueText->SetColorAndOpacity(FSlateColor(Color));
 	}

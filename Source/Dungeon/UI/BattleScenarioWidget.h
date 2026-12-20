@@ -15,17 +15,13 @@ class DUNGEON_API UBattleScenarioWidget : public UUserWidget
 {
 	GENERATED_BODY()
 public:
-	static constexpr float RightInset = 20.f;
-	static constexpr float TopInset = 80.f;
-	static constexpr float PanelWidth = 360.f;
-	static constexpr float PanelHeight = 320.f;
-	static constexpr float PanelPadding = 10.f;
 	static FText MakeSummary(const UBattleSubsystem& Battle);
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 private:
+	static void BuildSummary(const UBattleSubsystem& Battle, TArray<FString>& Lines, TArray<FString>& Details);
 	UFUNCTION() void Refresh();
 	UFUNCTION() void PhaseChanged(EBattlePhase OldPhase, EBattlePhase NewPhase);
 	UFUNCTION() void ObjectChanged(int32 Id);

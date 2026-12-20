@@ -7,7 +7,10 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
-#include "Components/ScrollBox.h"
+#include "UI/BattleLayout.h"
+#include "Components/WrapBox.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Abilities/AbilityRules.h"
 #include "Input/BattleSelectionComponent.h"
@@ -21,40 +24,43 @@ void UBattleActionPanelWidget::NativeOnInitialized()
 	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
 	Canvas->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	WidgetTree->RootWidget = Canvas;
-	UBorder* Panel = WidgetTree->ConstructWidget<UBorder>();
-	ActionBox = Panel;
-	Panel->SetBrushColor(FLinearColor(.08f, .08f, .08f, .96f));
-	Panel->SetPadding(FMargin(12.f));
-	UCanvasPanelSlot* Position = Canvas->AddChildToCanvas(Panel);
-	Position->SetAnchors(FAnchors(1.f, 1.f));
-	Position->SetAlignment(FVector2D(1.f, 1.f));
-	Position->SetPosition(FVector2D(-20.f, -96.f));
-	Position->SetAutoSize(true);
-	UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>();
-	Panel->SetContent(Box);
+	const auto Style = BattleLayout::Style(*this);
+	ActionBox = WidgetTree->ConstructWidget<UHorizontalBox>();
+	BattleLayout::Place(*Canvas, ActionBox, {.68, 1}, {0, -10})->SetAlignment({.5, 1});
+	auto* Box = WidgetTree->ConstructWidget<UVerticalBox>();
+	auto* Width = WidgetTree->ConstructWidget<USizeBox>();
+	Width->SetWidthOverride(222);
+	Width->SetContent(Box);
+	OptionsPanel = BattleLayout::Frame(*WidgetTree, Width, FMargin(12));
+	BattleLayout::Place(*Canvas, OptionsPanel, {1, .5}, {-10, -55});
 	ResourceText = WidgetTree->ConstructWidget<UTextBlock>();
-	ResourceText->SetWrapTextAt(300.f);
-	ResourceText->SetMargin(FMargin(8.f));
-	FSlateFontInfo ResourceFont = ResourceText->GetFont(); ResourceFont.Size = 14; ResourceText->SetFont(ResourceFont);
+	ResourceText->SetWrapTextAt(218);
+	ResourceText->SetFont(Style.Body);
+	ResourceText->SetColorAndOpacity(Style.Text);
 	Box->AddChildToVerticalBox(ResourceText);
-	auto Button = [&](UVerticalBox* Parent, const FText& Label, const FName Name)
+	auto Button = [&](UPanelWidget* Parent, const FText& Label, const FName Name)
 	{
 		UButton* Result = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), Name);
 		UTextBlock* Text = WidgetTree->ConstructWidget<UTextBlock>();
-		Text->SetText(Label); Text->SetMargin(FMargin(8.f));
+		Text->SetText(Label);
+		Text->SetFont(Style.Body);
+		Text->SetJustification(ETextJustify::Center);
+		Text->SetColorAndOpacity(FSlateColor::UseForeground());
+		Text->SetWrapTextAt(Parent == Box ? 176 : 206);
+		Result->SetStyle(Style.Standard);
 		Result->SetContent(Text);
-		if (Name == TEXT("InteractButton") || Name == TEXT("EvacuateButton"))
+		if (Parent == ActionBox)
 		{
 			auto* Host = WidgetTree->ConstructWidget<UDungeonButtonHost>();
 			Host->SetContent(Result);
 			Host->AttachButton(Result, false, true);
-			Parent->AddChildToVerticalBox(Host);
+			ActionBox->AddChildToHorizontalBox(Host)->SetPadding(FMargin(5, 0));
 		}
-		else Parent->AddChildToVerticalBox(Result);
+		else Parent->AddChild(Result);
 		return Result;
 	};
-	InteractButton = Button(Box, NSLOCTEXT("BattleActions", "Interact", "Взаимодействовать"), TEXT("InteractButton"));
-	EvacuateButton = Button(Box, NSLOCTEXT("BattleActions", "Evacuate", "Эвакуироваться"), TEXT("EvacuateButton"));
+	InteractButton = Button(ActionBox, NSLOCTEXT("BattleActions", "Interact", "Взаимодействовать\n1 действие"), TEXT("InteractButton"));
+	EvacuateButton = Button(ActionBox, NSLOCTEXT("BattleActions", "Evacuate", "Эвакуироваться\n1 действие"), TEXT("EvacuateButton"));
 	InteractButton->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::Interact);
 	EvacuateButton->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::Evacuate);
 	AbilityModeButton = Button(Box, FText::GetEmpty(), TEXT("AbilityModeButton"));
@@ -65,21 +71,23 @@ void UBattleActionPanelWidget::NativeOnInitialized()
 	PushDistanceButton->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::TogglePushDistance);
 	DashStopButton = Button(Box, FText::GetEmpty(), TEXT("DashStopButton"));
 	DashStopButton->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::ToggleDashStop);
-	USizeBox* ChoiceSize = WidgetTree->ConstructWidget<USizeBox>(); ChoiceSize->SetMaxDesiredHeight(220.f); Box->AddChild(ChoiceSize);
-	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(); ChoiceSize->SetContent(Scroll);
-	TileChoices = WidgetTree->ConstructWidget<UVerticalBox>(); Scroll->AddChild(TileChoices);
+	TileChoices = WidgetTree->ConstructWidget<UWrapBox>();
+	TileChoices->SetExplicitWrapSize(true);
+	TileChoices->SetWrapSize(222);
+	Box->AddChild(TileChoices);
 	ClearFollowUpButton = Button(Box, FText::FromString(TEXT("Без отхода после убийства")), TEXT("ClearFollowUpButton"));
 	ClearFollowUpButton->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::ClearFollowUp);
 	ConfirmAbilityButton = Button(Box, FText::FromString(TEXT("Применить к выбранной цели")), TEXT("ConfirmAbilityButton"));
 	ConfirmAbilityButton->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::ConfirmAbility);
 	ConfirmationBox = WidgetTree->ConstructWidget<UVerticalBox>();
 	ConfirmationPanel = WidgetTree->ConstructWidget<UBorder>();
-	ConfirmationPanel->SetBrushColor(FLinearColor(.06f, .06f, .06f, .98f));
+	ConfirmationPanel->SetBrush(Style.Surface);
 	ConfirmationPanel->SetPadding(FMargin(16.f)); ConfirmationPanel->SetContent(ConfirmationBox);
 	UCanvasPanelSlot* ConfirmPosition = Canvas->AddChildToCanvas(ConfirmationPanel);
 	ConfirmPosition->SetAnchors(FAnchors(.5f)); ConfirmPosition->SetAlignment(FVector2D(.5f)); ConfirmPosition->SetAutoSize(true);
 	ConfirmationText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ConfirmationText"));
-	ConfirmationText->SetWrapTextAt(360.f);
+	ConfirmationText->SetFont(Style.Body);
+	ConfirmationText->SetWrapTextAt(380.f);
 	ConfirmationText->SetMargin(FMargin(8.f));
 	ConfirmationBox->AddChildToVerticalBox(ConfirmationText);
 	Button(ConfirmationBox, NSLOCTEXT("BattleActions", "Accept", "Подтвердить эвакуацию"), TEXT("AcceptButton"))->OnClicked.AddDynamic(this, &UBattleActionPanelWidget::Accept);
@@ -192,10 +200,15 @@ void UBattleActionPanelWidget::Refresh()
 	TileChoices->ClearChildren();
 	if (LockedTarget)
 	{
+		const auto Theme = BattleLayout::Style(*this);
+		auto TileStyle = Theme.Standard;
+		TileStyle.SetNormalPadding(FMargin(3)).SetPressedPadding(FMargin(3));
 		auto AddTile = [&](FIntPoint Tile, bool FollowUp)
 		{
 			auto* B = WidgetTree->ConstructWidget<UAbilityTileChoiceButton>(); B->Panel = this; B->Tile = Tile; B->bFollowUp = FollowUp;
 			auto* T = WidgetTree->ConstructWidget<UTextBlock>(); T->SetMargin(FMargin(4));
+			T->SetFont(Theme.Caption);
+			B->SetStyle(TileStyle);
 			bool Selected = FollowUp ? Options.bHasFollowUpTile && Options.FollowUpTile == Tile : !Options.bSelectAreaSubset;
 			if (!FollowUp && Options.bSelectAreaSubset)
 			{
@@ -206,7 +219,7 @@ void UBattleActionPanelWidget::Refresh()
 					Selected = Options.SelectedAreaOffsets.Contains(FAbilityRules::RotateOffset(Tile - Cast.TargetPoint, Inverse));
 				}
 			}
-			T->SetText(FText::FromString(FString::Printf(TEXT("[%s] %s (%d,%d)"), Selected ? TEXT("+") : TEXT(" "), FollowUp ? TEXT("Отход") : TEXT("Клетка области"), Tile.X, Tile.Y)));
+			T->SetText(FText::FromString(FString::Printf(TEXT("[%s] %s %d,%d"), Selected ? TEXT("+") : TEXT(" "), FollowUp ? TEXT("Отход") : TEXT("Зона"), Tile.X, Tile.Y)));
 			B->SetContent(T); TileChoices->AddChild(B); B->OnClicked.AddDynamic(B, &UAbilityTileChoiceButton::Choose);
 		};
 		for (FIntPoint Tile : Selection->GetAbilityChoiceTiles(false)) { AddTile(Tile, false); }
@@ -217,12 +230,13 @@ void UBattleActionPanelWidget::Refresh()
 	{
 	case ESelectionState::Interacting: Mode = TEXT("ПКМ по соседней печати или тайнику."); break;
 	case ESelectionState::Evacuating: Mode = TEXT("ПКМ по зоне под героем."); break;
-	case ESelectionState::Aiming: Mode = LockedTarget ? TEXT("Цель выбрана. Проверьте область и отход; подтвердите применение. Esc — отмена.") : TEXT("ПКМ по цели — выбрать или применить способность."); break;
+	case ESelectionState::Aiming:
+		Mode = LockedTarget ? TEXT("Цель выбрана. Проверьте параметры.") : TEXT("ПКМ по цели — выбрать или применить способность.");
+		break;
 	case ESelectionState::ConfirmEvacuation: Mode = TEXT("Подтвердите направление или отмените выбор."); break;
-	default: Mode = TEXT("ПКМ по клетке — перемещение."); break;
+	default: Mode = Hero->CanMove() ? TEXT("ПКМ по клетке — перемещение.") : TEXT("Перемещение потрачено."); break;
 	}
-	ResourceText->SetText(FText::FromString(FString::Printf(TEXT("%s\nПеремещение: %s\nОбщее действие: %s\n%s\nEsc — отмена режима"), *Hero->GetDisplayName().ToString(),
-		Hero->CanMove() ? TEXT("доступно") : TEXT("потрачено"), Hero->CanAct() ? TEXT("доступно") : TEXT("потрачено"), *Mode)));
+	ResourceText->SetText(FText::FromString(Mode + TEXT("\nEsc — отмена")));
 	const bool bConfirm = Selection->GetState() == ESelectionState::ConfirmEvacuation;
 	auto Action = [bConfirm](UButton* Button, const FString& Details, EBattleActionResult Check)
 	{
@@ -232,6 +246,7 @@ void UBattleActionPanelWidget::Refresh()
 	Action(InteractButton, TEXT("1 общее действие • активировать соседнюю печать или открыть тайник"), Selection->CheckInteraction());
 	Action(EvacuateButton, TEXT("1 общее действие • покинуть поле из зоны эвакуации"), Selection->CheckEvacuation());
 	ConfirmationPanel->SetVisibility(bConfirm ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	OptionsPanel->SetVisibility(bConfirm ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
 	ActionBox->SetVisibility(bConfirm ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
 	if (!bConfirm) { return; }
 	const FEvacuationConfirmation& Pending = Selection->GetPendingEvacuation();

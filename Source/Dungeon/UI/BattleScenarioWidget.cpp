@@ -1,14 +1,8 @@
 #include "UI/BattleScenarioWidget.h"
 #include "Battle/BattleSubsystem.h"
 #include "Blueprint/WidgetTree.h"
-#include "Components/Border.h"
-#include "Components/CanvasPanel.h"
-#include "Components/CanvasPanelSlot.h"
-#include "Components/ScrollBox.h"
-#include "Components/SizeBox.h"
+#include "UI/BattleLayout.h"
 #include "Components/TextBlock.h"
-#include "Components/VerticalBox.h"
-#include "Components/VerticalBoxSlot.h"
 #include "Data/FloorDefinition.h"
 #include "Data/MonsterDefinition.h"
 #include "UI/UIUtils.h"
@@ -20,24 +14,19 @@ void UBattleScenarioWidget::NativeOnInitialized()
 	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
 	WidgetTree->RootWidget = Canvas;
 	Canvas->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-	UBorder* Back = WidgetTree->ConstructWidget<UBorder>();
-	Back->SetBrushColor(FLinearColor(.04f, .04f, .04f, .92f)); Back->SetPadding(FMargin(PanelPadding));
-	UCanvasPanelSlot* Position = Canvas->AddChildToCanvas(Back);
-	Position->SetAnchors(FAnchors(1.f, 0.f)); Position->SetAlignment(FVector2D(1.f, 0.f));
-	Position->SetPosition(FVector2D(-RightInset, TopInset)); Position->SetAutoSize(true);
-	USizeBox* Size = WidgetTree->ConstructWidget<USizeBox>();
-	Size->SetWidthOverride(PanelWidth - 2 * PanelPadding);
-	Size->SetHeightOverride(PanelHeight - 2 * PanelPadding);
-	Back->SetContent(Size);
-	UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(); Size->SetContent(Box);
-	Status = WidgetTree->ConstructWidget<UTextBlock>();
-	FSlateFontInfo StatusFont = Status->GetFont(); StatusFont.Size = 14; Status->SetFont(StatusFont);
-	Status->SetWrapTextAt(320.f); Status->SetMargin(FMargin(0, 0, 0, 8.f)); Box->AddChildToVerticalBox(Status);
-	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
-	Box->AddChildToVerticalBox(Scroll)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	Summary = WidgetTree->ConstructWidget<UTextBlock>();
-	FSlateFontInfo Font = Summary->GetFont(); Font.Size = 14; Summary->SetFont(Font);
-	Summary->SetWrapTextAt(320.f); Scroll->AddChild(Summary);
+	const auto Style = BattleLayout::Style(*this);
+	auto AddStrip = [&](bool bRight)
+	{
+		auto* Label = WidgetTree->ConstructWidget<UTextBlock>();
+		Label->SetFont(Style.Caption);
+		Label->SetColorAndOpacity(bRight ? Style.Secondary : Style.Text);
+		Label->SetWrapTextAt(504);
+		auto* Strip = BattleLayout::Frame(*WidgetTree, Label, FMargin(18, 10));
+		BattleLayout::Place(*Canvas, Strip, {bRight ? 1. : 0., 1}, {bRight ? -12. : 12., -BattleLayout::CommandHeight});
+		return Label;
+	};
+	Status = AddStrip(false);
+	Summary = AddStrip(true);
 }
 
 void UBattleScenarioWidget::NativeConstruct()
@@ -79,22 +68,10 @@ void UBattleScenarioWidget::Refresh()
 	SetVisibility(bShow ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	if (bShow)
 	{
-		TArray<FString> Lines, Fixed, Detail;
-		MakeSummary(*Battle).ToString().ParseIntoArrayLines(Lines);
-		for (const FString& Line : Lines)
-		{
-			if (Line.StartsWith(TEXT("Печати:")) || Line.StartsWith(TEXT("Оборона:")) || Line.StartsWith(TEXT("Объект:"))
-				|| Line.StartsWith(TEXT("Направление:")) || Line.StartsWith(TEXT("Волны:"))) { Fixed.Add(Line); }
-			else if (Line.StartsWith(TEXT("Отложенная очередь")))
-			{
-				FString Count, Entries; Line.Split(TEXT(": "), &Count, &Entries); Fixed.Add(Count); Detail.Add(Line);
-			}
-			else { Detail.Add(Line); }
-		}
-		Fixed.Insert(Battle->GetScenario().State == EObjectiveState::Failed ? TEXT("Задача: Отойти через вход")
-			: Battle->GetScenario().bForwardExitOpen ? TEXT("Выход открыт") : TEXT("Задача: выход закрыт"), 0);
-		Status->SetText(FText::FromString(FString::Join(Fixed, TEXT("\n"))));
-		Summary->SetText(FText::FromString(FString::Join(Detail, TEXT("\n"))));
+		TArray<FString> Objectives, Warnings;
+		BuildSummary(*Battle, Objectives, Warnings);
+		Status->SetText(FText::FromString(FString::Join(Objectives, TEXT("   •   "))));
+		Summary->SetText(FText::FromString(FString::Join(Warnings, TEXT("\n"))));
 	}
 }
 void UBattleScenarioWidget::PhaseChanged(EBattlePhase OldPhase, EBattlePhase NewPhase) { Refresh(); }
@@ -103,12 +80,11 @@ void UBattleScenarioWidget::WaveChanged(int32 Current, int32 Total) { Refresh();
 void UBattleScenarioWidget::Evacuated(AHeroUnit* Hero) { Refresh(); }
 void UBattleScenarioWidget::UnitChanged(ADungeonUnit* Unit) { Refresh(); }
 
-FText UBattleScenarioWidget::MakeSummary(const UBattleSubsystem& Battle)
+void UBattleScenarioWidget::BuildSummary(const UBattleSubsystem& Battle, TArray<FString>& Lines, TArray<FString>& Details)
 {
 	const FScenarioState& Scenario = Battle.GetScenario();
-	TArray<FString> Lines;
-	Lines.Add(Scenario.State == EObjectiveState::Failed ? TEXT("Задача: Отойти через вход")
-		: Scenario.bForwardExitOpen ? TEXT("Задача: Выход открыт") : Scenario.MainObjective.ToString());
+	Lines.Add(Scenario.State == EObjectiveState::Failed ? TEXT("Провал задачи • Отойти через вход")
+		: Scenario.bForwardExitOpen ? TEXT("Задача: Выход открыт") : Scenario.MainObjective.ToString() + TEXT(" • Выход закрыт"));
 	if (Scenario.Type == EScenarioType::OpenPassage)
 	{
 		int32 Active = 0;
@@ -118,7 +94,6 @@ FText UBattleScenarioWidget::MakeSummary(const UBattleSubsystem& Battle)
 			if (Seal != nullptr && Seal->bActivated) { ++Active; }
 		}
 		Lines.Add(FString::Printf(TEXT("Печати: %d/%d • Открытие: %d/%d"), Active, Scenario.SealIds.Num(), Scenario.TimerProgress, Scenario.PassageIntentPhases));
-		if (Active < Scenario.SealIds.Num()) { Lines.Add(TEXT("Активируйте обе печати. Открытие: две фазы намерений, включая текущую после второй активации.")); }
 	}
 	if (Scenario.Type == EScenarioType::ProtectSource)
 	{
@@ -130,14 +105,13 @@ FText UBattleScenarioWidget::MakeSummary(const UBattleSubsystem& Battle)
 	}
 	if (const UFloorDefinition* Floor = Battle.GetFloorDefinition())
 	{
-		Lines.Add(FString::Printf(TEXT("Основная награда: %d золота (выход вперёд)\nТайник: 30 золота за открытие"), Floor->MainRewardGold));
+		Details.Add(FString::Printf(TEXT("Выход вперёд • %d золота%s"), Floor->MainRewardGold, Battle.GetCacheState().bExists ? TEXT("     Тайник • 30 золота") : TEXT("")));
 	}
 	const FEvacuationState& Evac = Battle.GetEvacuationState();
 	int32 Remaining = 0;
 	for (const AHeroUnit* Hero : Battle.GetHeroes()) { if (Hero->IsOnField()) { ++Remaining; } }
 	Lines.Add(FString::Printf(TEXT("Направление: %s • На поле: %d"), Evac.Direction == EEvacuationDirection::None ? TEXT("не выбрано")
 		: Evac.Direction == EEvacuationDirection::Forward ? TEXT("вперёд") : TEXT("ко входу"), Remaining));
-	Lines.Add(FString::Printf(TEXT("Волны: %d/%d • Раунд %d"), Battle.GetCurrentWave(), Battle.GetTotalWaves(), Battle.GetTurnNumber()));
 	TArray<FString> Warnings, Deferred;
 	if (!Battle.IsBattleOver())
 	{
@@ -150,7 +124,14 @@ FText UBattleScenarioWidget::MakeSummary(const UBattleSubsystem& Battle)
 			if (Spawn.bHasLastBlockedTile || !Spawn.bHasAssignedTile) { Deferred.Add(Entry); }
 		}
 	}
-	Lines.Add(FString::Printf(TEXT("Появление в конце раунда: %s"), Warnings.IsEmpty() ? TEXT("нет") : *FString::Join(Warnings, TEXT("; "))));
-	Lines.Add(FString::Printf(TEXT("Отложенная очередь (%d): %s"), Deferred.Num(), Deferred.IsEmpty() ? TEXT("пуста") : *FString::Join(Deferred, TEXT("; "))));
+	Details.Insert(FString::Printf(TEXT("Появление в конце раунда: %s"), Warnings.IsEmpty() ? TEXT("нет") : *FString::Join(Warnings, TEXT("; "))), 0);
+	Details.Insert(FString::Printf(TEXT("Отложенная очередь (%d): %s"), Deferred.Num(), Deferred.IsEmpty() ? TEXT("пуста") : *FString::Join(Deferred, TEXT("; "))), 1);
+}
+
+FText UBattleScenarioWidget::MakeSummary(const UBattleSubsystem& Battle)
+{
+	TArray<FString> Lines, Details;
+	BuildSummary(Battle, Lines, Details);
+	Lines.Append(Details);
 	return FText::FromString(FString::Join(Lines, TEXT("\n")));
 }

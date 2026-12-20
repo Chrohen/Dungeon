@@ -212,7 +212,9 @@ FString UUnitTooltipWidget::Forecast(FBattleTargetRef Target, FIntPoint Tile) co
 	if (!Selection || !BoundBattle.IsValid() || Selection->GetState() != ESelectionState::Aiming ||
 		!BoundBattle->PreviewAbility(Selection->GetSelectedHero(), Selection->GetSelectedAbility(),
 			Selection->HasAbilityTarget() ? Selection->GetAbilityTarget() : Tile, Outcome, Selection->GetAbilityUseOptions())) return {};
-	return FString::Printf(TEXT("Прогноз урона: %d"), Outcome.GetDamageTo(Target));
+	FString ForecastText = FString::Printf(TEXT("Прогноз урона: %d"), Outcome.GetDamageTo(Target));
+	if (Outcome.WillFailObjective()) ForecastText += TEXT("\nАтака разрушит объект. Задача будет провалена.");
+	return ForecastText;
 }
 
 void UUnitTooltipWidget::OnObjectChanged(int32 Id)

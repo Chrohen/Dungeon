@@ -1,5 +1,8 @@
 #include "UI/HeroPanelWidget.h"
-#include "UI/DungeonControls.h"
+#include "UI/BattleLayout.h"
+#include "Data/AbilityDefinition.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/SizeBox.h"
 #include "Battle/BattleSubsystem.h"
 #include "Components/HorizontalBox.h"
 #include "Components/Image.h"
@@ -12,6 +15,17 @@
 #include "UI/UIUtils.h"
 #include "Units/HeroUnit.h"
 #include "Units/UnitHealthBarComponent.h"
+
+void UHeroPanelWidget::NativeOnInitialized()
+{
+	Super::NativeOnInitialized();
+	// Keep the Blueprint's hero row and its bindings inside the shared frame.
+	if (auto* Row = Cast<UHorizontalBox>(WidgetTree->FindWidget(TEXT("PanelRow"))))
+	{
+		Row->RemoveFromParent();
+		WidgetTree->RootWidget = BattleLayout::Frame(*WidgetTree, Row, FMargin(14, 10));
+	}
+}
 
 void UHeroPanelWidget::NativeConstruct()
 {
@@ -89,14 +103,20 @@ void UHeroPanelWidget::Refresh()
 
 	DungeonUI::SetIcon(ClassIcon, Unit->Definition != nullptr ? Unit->Definition->Icon.Get() : nullptr);
 	NameText->SetText(Unit->GetDisplayName());
-	ClassText->SetText(Unit->Definition != nullptr ? Unit->Definition->DisplayName : FText::GetEmpty());
+	ClassText->SetVisibility(ESlateVisibility::Collapsed);
 	LevelText->SetText(FText::Format(NSLOCTEXT("HeroPanel", "Level", "Уровень {0}"), FText::AsNumber(Unit->Level)));
 
 	Pips->SetValues(Unit->GetHealth(), Unit->GetMaxHealth(), Unit->HealthBar != nullptr ? Unit->HealthBar->HeroColor : FLinearColor::Green);
 	HealthText->SetText(FText::Format(NSLOCTEXT("HeroPanel", "Health", "{0}/{1}"), FText::AsNumber(Unit->GetHealth()), FText::AsNumber(Unit->GetMaxHealth())));
 
 	// Очки перемещения героя из определения (GetMovePoints)
-	MovePointsText->SetText(FText::Format(NSLOCTEXT("HeroPanel", "MovePoints", "Очки перемещения: {0}"), FText::AsNumber(Unit->GetMovePoints())));
+	MovePointsText->SetText(FText::FromString(FString::Printf(TEXT("Движение %d/%d   •   Действие %d/1"),
+		Unit->CanMove() ? Unit->GetMovePoints() : 0, Unit->GetMovePoints(), Unit->CanAct() ? 1 : 0)));
+	const auto Style = UDungeonUITheme::DarkFantasy(UWidgetLayoutLibrary::GetViewportScale(this));
+	NameText->SetFont(Style.Body);
+	NameText->SetColorAndOpacity(Style.Accent);
+	MovePointsText->SetFont(Style.Caption);
+	LevelText->SetFont(Style.Caption);
 
 	// Отметки, как на карточке отряда
 	MoveMark->SetColorAndOpacity(Unit->CanMove() ? MarkAvailableColor : MarkSpentColor);
@@ -132,10 +152,15 @@ void UHeroPanelWidget::RebuildAbilityButtons()
 		return;
 	}
 
+	const auto Theme = UDungeonUITheme::DarkFantasy(UWidgetLayoutLibrary::GetViewportScale(this));
 	const bool bProgression = Unit->Definition && Unit->Definition->Progression;
 	const int32 Count = bProgression ? 2 : Unit->GetAbilities().Num();
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
+		auto* Cell = WidgetTree->ConstructWidget<USizeBox>();
+		Cell->SetWidthOverride(194);
+		Cell->SetHeightOverride(72);
+		AbilitiesBox->AddChildToHorizontalBox(Cell)->SetPadding(FMargin(4, 0));
 		if (bProgression && (Index >= Unit->OpenAbilitySlots || !Unit->GetAbilities().IsValidIndex(Index)
 			|| !Unit->GetAbilities()[Index].Ability.Definition))
 		{
@@ -145,10 +170,17 @@ void UHeroPanelWidget::RebuildAbilityButtons()
 				: NSLOCTEXT("HeroPanel", "EmptySlot", "Пустой слот");
 			Placeholder->SetText(Caption);
 			auto* SlotHost = NewObject<UDungeonButtonHost>(this);
-			SlotHost->SetBrushColor(FLinearColor::Transparent);
+			SlotHost->SetPadding(FMargin(8, 0));
 			SlotHost->SetContent(Placeholder);
 			SlotHost->SetDetails(Caption.ToString());
-			Placeholder->SetWrapTextAt(140.f); AbilitiesBox->AddChildToHorizontalBox(SlotHost);
+			Placeholder->SetFont(Theme.Body);
+			Placeholder->SetColorAndOpacity(Theme.Secondary);
+			Placeholder->SetJustification(ETextJustify::Center);
+			Placeholder->SetWrapTextAt(160);
+			SlotHost->SetVerticalAlignment(VAlign_Center);
+			SlotHost->SetBrush(Theme.Frame);
+			SlotHost->SetBrushColor(FLinearColor::White);
+			Cell->SetContent(SlotHost);
 			continue;
 		}
 		UAbilityButtonWidget* Button = CreateWidget<UAbilityButtonWidget>(this, AbilityButtonClass);
@@ -156,7 +188,18 @@ void UHeroPanelWidget::RebuildAbilityButtons()
 		{
 			continue;
 		}
-		AbilitiesBox->AddChildToHorizontalBox(Button);
+		auto* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+		Cell->SetContent(Row);
+		Row->AddChildToHorizontalBox(Button)->SetVerticalAlignment(VAlign_Center);
+		auto* Name = WidgetTree->ConstructWidget<UTextBlock>();
+		Name->SetFont(Theme.Body);
+		Name->SetColorAndOpacity(Theme.Text);
+		Name->SetWrapTextAt(112);
+		if (const auto* Definition = Unit->GetAbilities()[Index].Ability.Definition.Get())
+			Name->SetText(Definition->DisplayName);
+		auto* Label = Row->AddChildToHorizontalBox(Name);
+		Label->SetPadding(FMargin(6, 0));
+		Label->SetVerticalAlignment(VAlign_Center);
 		Button->SetAbility(Unit, Index);
 		AbilityButtons.Add(Button);
 	}

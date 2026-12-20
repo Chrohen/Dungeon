@@ -1,5 +1,6 @@
 #include "UI/HeroCardWidget.h"
 #include "Battle/BattleSubsystem.h"
+#include "UI/BattleLayout.h"
 #include "Components/Button.h"
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
@@ -32,6 +33,13 @@ void UHeroCardWidget::NativeOnInitialized()
 	Super::NativeOnInitialized();
 	SetResourceIcons(*MoveMark, *AbilityMark);
 
+	auto* Host = WidgetTree->ConstructWidget<UDungeonButtonHost>();
+	Host->SetContent(WidgetTree->RootWidget);
+	WidgetTree->RootWidget = Host;
+	Host->AttachButton(SelectButton, false, true);
+	const auto Theme = UDungeonUITheme::DarkFantasy(UWidgetLayoutLibrary::GetViewportScale(this));
+	NameText->SetFont(Theme.Body);
+	NameText->SetColorAndOpacity(Theme.Text);
 	SelectButton->OnClicked.AddUniqueDynamic(this, &UHeroCardWidget::OnSelectClicked);
 	SelectionFrame->SetVisibility(ESlateVisibility::Hidden);
 	DeadOverlay->SetVisibility(ESlateVisibility::Collapsed);
@@ -52,7 +60,8 @@ void UHeroCardWidget::Refresh()
 	}
 
 	DungeonUI::SetIcon(ClassIcon, Unit->Definition != nullptr ? Unit->Definition->Icon.Get() : nullptr);
-	NameText->SetText(Unit->GetDisplayName());
+	NameText->SetText(FText::Format(NSLOCTEXT("HeroCard", "HP", "{0}  {1}/{2}"), Unit->GetDisplayName(),
+		FText::AsNumber(Unit->GetHealth()), FText::AsNumber(Unit->GetMaxHealth())));
 	Pips->SetValues(Unit->GetHealth(), Unit->GetMaxHealth(), Unit->HealthBar != nullptr ? Unit->HealthBar->HeroColor : FLinearColor::Green);
 
 	// Отметки яркие, если действие доступно в этом ходу, и серые, если выполнено (у погибшего оба недоступны)
@@ -65,7 +74,7 @@ void UHeroCardWidget::Refresh()
 	if (Unit->Presence == EHeroBattlePresence::Evacuated)
 	{
 		const UBattleSubsystem* Battle = DungeonUI::GetBattle(*this);
-		NameText->SetText(FText::Format(NSLOCTEXT("HeroCard", "EvacuatedDirection", "{0} — эвакуирован {1}"), Unit->GetDisplayName(),
+		NameText->SetText(FText::Format(NSLOCTEXT("HeroCard", "EvacuatedDirection", "{0}\nУшёл {1}"), Unit->GetDisplayName(),
 			Battle != nullptr && Battle->GetEvacuationState().Direction == EEvacuationDirection::Forward
 			? NSLOCTEXT("HeroCard", "Forward", "вперёд") : NSLOCTEXT("HeroCard", "Entrance", "ко входу")));
 	}
@@ -75,7 +84,7 @@ void UHeroCardWidget::Refresh()
 
 void UHeroCardWidget::SetSelected(bool bSelected)
 {
-	SelectionFrame->SetVisibility(bSelected ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+	CastChecked<UDungeonButtonHost>(WidgetTree->RootWidget)->bSelected = bSelected;
 }
 
 void UHeroCardWidget::OnSelectClicked()

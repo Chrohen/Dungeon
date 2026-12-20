@@ -13,6 +13,7 @@ class UButton;
 class UBorder;
 class UTextBlock;
 class UVerticalBox;
+class UWrapBox;
 class AHeroUnit;
 class ADungeonUnit;
 
@@ -56,7 +57,7 @@ private:
 	UPROPERTY() TObjectPtr<UButton> DashStopButton;
 	UPROPERTY() TObjectPtr<UButton> ConfirmAbilityButton;
 	UPROPERTY() TObjectPtr<UButton> ClearFollowUpButton;
-	UPROPERTY() TObjectPtr<UVerticalBox> TileChoices;
+	UPROPERTY() TObjectPtr<UWrapBox> TileChoices;
 
 	UPROPERTY(Transient) TObjectPtr<UButton> AbilityModeButton;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> AbilityModeText;
@@ -67,7 +68,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> ConfirmationBox;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ConfirmationText;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ResourceText;
-	UPROPERTY(Transient) TObjectPtr<UBorder> ActionBox;
+	UPROPERTY(Transient) TObjectPtr<class UHorizontalBox> ActionBox;
+	UPROPERTY(Transient) TObjectPtr<UBorder> OptionsPanel;
 	UPROPERTY(Transient) TObjectPtr<UBorder> ConfirmationPanel;
 	UPROPERTY(Transient) TWeakObjectPtr<UBattleSelectionComponent> Selection;
 	UPROPERTY(Transient) TWeakObjectPtr<UBattleSubsystem> Battle;

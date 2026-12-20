@@ -2,6 +2,9 @@
 #include "Misc/AutomationTest.h"
 #include "Battle/BattleSubsystem.h"
 #include "Battle/MoveAction.h"
+#include "Tests/AbilityTestHelpers.h"
+#include "UI/BattleHUDWidget.h"
+#include "Components/Button.h"
 #include "Battle/EvacuateAction.h"
 #include "Core/BattlePlayerController.h"
 #include "Data/BattlefieldConfig.h"
@@ -82,8 +85,90 @@ public:
 			}
 			Capture(TEXT("02-aiming"));
 		}
+		else if (Stage == 2 && Sample < 4)
+		{
+			AHeroUnit* Hero = Battle->GetHeroes().Last();
+			Selection->ClearSelection();
+			if (Sample == 0)
+			{
+				Original = Hero->Abilities;
+				OriginalSlots = Hero->OpenAbilitySlots;
+				Hero->OpenAbilitySlots = 2;
+				Selection->SelectHeroFromCard(Hero);
+				Capture(TEXT("02-empty"));
+			}
+			else if (Sample == 1)
+			{
+				Hero->Abilities.SetNum(2);
+				Hero->Abilities[1] = Battle->GetHeroes()[0]->Abilities[0];
+				auto& Ability = Hero->Abilities[1].Ability;
+				Ability.Traits.bChooseDamageOrPush = true;
+				Ability.Traits.bChooseAreaSubset = true;
+				Ability.Area.Type = EAreaType::Diamond;
+				Ability.Area.Size = 1;
+				Selection->SelectHeroFromCard(Hero);
+				Selection->SelectAbility(1);
+				Test->TestEqual(TEXT("second slot aiming"), Selection->GetState(), ESelectionState::Aiming);
+				if (Selection->GetCachedTargetable().IsEmpty()) { Test->AddError(TEXT("Missing target")); return true; }
+				FCursorTarget Target;
+				Target.bOnGrid = true;
+				Target.Tile = Selection->GetCachedTargetable()[0];
+				Selection->HandleHover(Target);
+				Selection->HandleConfirm(Target);
+				Test->TestTrue(TEXT("area choices available"), !Selection->GetAbilityChoiceTiles(false).IsEmpty());
+				Capture(TEXT("02-options"));
+			}
+			else if (Sample == 2)
+			{
+				Hero->MarkActed();
+				Hero->Abilities[0].RemainingCooldown = 2;
+				Hero->Abilities[1].RemainingCooldown = 1;
+				Selection->SelectHeroFromCard(Hero);
+				Test->TestTrue(TEXT("movement independent of action"), Hero->CanMove() && !Hero->CanAct());
+				Capture(TEXT("02-cooldowns"));
+			}
+			else
+			{
+				Hero->Abilities = Original;
+				Hero->OpenAbilitySlots = OriginalSlots;
+				Hero->ResetTurnState();
+				Selection->SelectHeroFromCard(Hero);
+				if (!Selection->CanBeginInteraction())
+				{
+					auto* Move = NewObject<UMoveAction>();
+					Move->Unit = Hero;
+					for (const auto& Object : Battle->GetObjects())
+					{
+						if (Object.Type != EObjectiveObjectType::Seal) continue;
+						for (FIntPoint Delta : {FIntPoint(1,0), FIntPoint(-1,0), FIntPoint(0,1), FIntPoint(0,-1)})
+						{
+							Move->Target = Object.Position + Delta;
+							if (Move->CanExecute(*Battle) != EBattleActionResult::Success) continue;
+							Battle->TryExecute(Move);
+							break;
+						}
+						if (!Hero->CanMove()) break;
+					}
+				}
+				Selection->BeginInteraction();
+				if (!Test->TestEqual(TEXT("interaction"), Selection->GetState(), ESelectionState::Interacting)) return true;
+				Capture(TEXT("02-interaction"));
+			}
+			++Sample;
+			LastStep = FPlatformTime::Seconds();
+			return false;
+		}
 		else if (Stage == 2)
 		{
+			if (Selection->GetState() == ESelectionState::Interacting)
+			{
+				if (Selection->GetCachedTargetable().IsEmpty()) { Test->AddError(TEXT("No seal in reach")); return true; }
+				FCursorTarget Target; Target.bOnGrid = true; Target.Tile = Selection->GetCachedTargetable()[0];
+				Selection->HandleConfirm(Target);
+				if (!Test->TestFalse(TEXT("interaction spent action"), Battle->GetHeroes().Last()->CanAct())) return true;
+				Capture(TEXT("02-spent"));
+				return false;
+			}
 			Selection->ClearSelection();
 			if (Battle->GetTurnNumber() < 2) { Battle->EndPlayerTurn(); return false; }
 			AHeroUnit* Hero = Battle->GetHeroes()[0];
@@ -94,13 +179,24 @@ public:
 			Selection->SelectHeroFromCard(Hero); Selection->BeginEvacuation();
 			FCursorTarget Target; Target.bOnGrid = true; Target.Tile = Hero->GridPosition; Selection->HandleConfirm(Target);
 			Test->TestEqual(TEXT("confirmation"), Selection->GetState(), ESelectionState::ConfirmEvacuation);
+			TArray<UUserWidget*> Huds;
+			UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, Huds, UBattleHUDWidget::StaticClass());
+			if (Huds.IsEmpty()) { Test->AddError(TEXT("Missing HUD")); return true; }
+			EndTurn = CastChecked<UButton>(Huds[0]->GetWidgetFromName(TEXT("EndTurnButton")));
+			Test->TestFalse(TEXT("end turn blocked"), EndTurn->GetIsEnabled());
 			Capture(TEXT("03-confirmation"));
 		}
 		else if (Stage == 3)
 		{
-			Selection->ConfirmEvacuation(false);
-			Selection->ClearSelection();
-			Battle->EndPlayerTurn();
+			if (Selection->GetState() == ESelectionState::ConfirmEvacuation)
+			{
+				Selection->ConfirmEvacuation(true);
+				Test->TestTrue(TEXT("end turn restored"), EndTurn->GetIsEnabled());
+				Capture(TEXT("03-evacuated"));
+				return false;
+			}
+			if (!EndTurn.IsValid()) { Test->AddError(TEXT("Missing end turn button")); return true; }
+			EndTurn->OnClicked.Broadcast();
 		}
 		else if (Stage == 4)
 		{
@@ -111,6 +207,38 @@ public:
 			}
 			Test->TestEqual(TEXT("second wave"), Battle->GetCurrentWave(), 2);
 			Capture(TEXT("03-wave"));
+		}
+		else if (Stage == 5 && Sample < 6)
+		{
+			if (Sample++ == 4)
+			{
+				AHeroUnit* Caster = nullptr;
+				for (auto* Unit : Battle->GetHeroes()) if (Unit->IsOnField()) { Caster = Unit; break; }
+				if (!Caster) { Test->AddError(TEXT("Missing caster")); return true; }
+				auto Spell = AbilityTest::MakeTargeting(ETargetingShape::Diamond, 1, 16);
+				Spell.Definition = Caster->Abilities[0].Ability.Definition;
+				Spell.Effects = { AbilityTest::MakeDamage(9, EAreaPart::All, ETargetFilter::UnitsAndDestructibleObjects) };
+				Caster->Abilities[0].Ability = Spell;
+				Selection->SelectHeroFromCard(Caster);
+				Selection->SelectAbility(0);
+				Mechanism.bOnGrid = true;
+				Mechanism.ObjectId = Battle->GetScenario().ProtectedObjectId;
+				const auto* Object = Battle->FindObjectById(Mechanism.ObjectId);
+				if (!Test->TestNotNull(TEXT("protected mechanism"), Object)) return true;
+				Mechanism.Tile = Object->Position;
+				Selection->HandleHover(Mechanism);
+				FAbilityOutcome Preview;
+				Test->TestTrue(TEXT("own attack forecasts failure"), Battle->PreviewAbility(Caster, 0, Mechanism.Tile, Preview, {}) && Preview.WillFailObjective());
+				Capture(TEXT("03-threat"));
+			}
+			else
+			{
+				Selection->HandleConfirm(Mechanism);
+				Test->TestEqual(TEXT("objective failed"), Battle->GetScenario().State, EObjectiveState::Failed);
+				Capture(TEXT("03-failure"));
+			}
+			LastStep = FPlatformTime::Seconds();
+			return false;
 		}
 		else if (Stage >= 5 && Stage <= 7)
 		{
@@ -159,6 +287,10 @@ private:
 		PendingCapture = FPaths::ProjectSavedDir() / TEXT("Screenshots/ScenarioUI") / (FString(Name) + TEXT(".png"));
 	}
 	FAutomationTestBase* Test;
+	TWeakObjectPtr<UButton> EndTurn;
+	TArray<FUnitAbilityState> Original;
+	FCursorTarget Mechanism;
+	int32 Sample = 0, OriginalSlots = 0;
 	int32 Stage = 0, Waits = 0;
 	double LastStep = FPlatformTime::Seconds();
 	FString PendingCapture;
