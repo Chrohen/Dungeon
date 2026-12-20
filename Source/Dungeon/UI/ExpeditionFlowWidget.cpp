@@ -319,7 +319,12 @@ void UExpeditionFlowWidget::HandleAction(EExpeditionUIAction Action, const FGuid
 	if (E->GetExpedition().Phase != EExpeditionPhase::Town) { return; }
 	if (Action == EExpeditionUIAction::CancelDeparture) { bConfirmingDeparture = false; Refresh(); return; }
 	if (bConfirmingDeparture && Action != EExpeditionUIAction::ConfirmDeparture) { return; }
-	if (Action == EExpeditionUIAction::Progression) { UHeroProgressionWidget::Open(GetOwningPlayer(), InspectedHeroId, FSimpleDelegate::CreateUObject(this, &UExpeditionFlowWidget::Refresh)); return; }
+	if (Action == EExpeditionUIAction::Progression) { UHeroProgressionWidget::Open(GetOwningPlayer(), InspectedHeroId, FSimpleDelegate::CreateWeakLambda(this, [this]()
+	{
+		Refresh();
+		SetIsFocusable(true);
+		SetUserFocus(GetOwningPlayer());
+	})); return; }
 	if (Action == EExpeditionUIAction::Inspect) { InspectedHeroId = Id; Refresh(); return; }
 	if (Action == EExpeditionUIAction::Depart || Action == EExpeditionUIAction::ConfirmDeparture)
 	{

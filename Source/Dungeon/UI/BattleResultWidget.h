@@ -21,7 +21,7 @@ public:
 	// Открывает экран Rewards (победа) или Defeat (поражение). None скрывает окно
 	void ShowResult(EBattleResult Result);
 	void ShowFloorResult(const FFloorResult& Result, EFloorPhase Phase, EFloorTransitionRequest Request);
-	static FText MakeFloorSummary(const FFloorResult& Result);
+	static FText MakeFloorSummary(const FFloorResult& Result, const class UExpeditionSubsystem* Expedition = nullptr);
 
 	// Скрывает окно
 	void Hide();

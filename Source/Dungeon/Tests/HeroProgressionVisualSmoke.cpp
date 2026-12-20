@@ -20,6 +20,10 @@
 #include "Battle/BattleSubsystem.h"
 #include "Expedition/ExpeditionSubsystem.h"
 #include "ShaderCompiler.h"
+#include "Progression/HeroProgressionRules.h"
+#include "Progression/HeroProgressionConfig.h"
+#include "Data/UnitDefinition.h"
+#include "Components/ScrollBox.h"
 
 // Run with L_TargetProgression -game -DungeonNoSave so viewport ordering and
 // Slate hit testing are exercised, including the original repeated-click sequence.
@@ -67,6 +71,96 @@ public:
 			if (!Test->TestEqual(TEXT("one town modal"), Panels().Num(), 1)) { return true; }
 			Capture(TEXT("01-town-progression.png"));
 		}
+		else if (Stage == 1 && Step < 11)
+		{
+			auto* Modal = CastChecked<UHeroProgressionWidget>(Panels()[0]);
+			if (Pending)
+			{
+				Capture(Pending);
+				Pending = nullptr;
+				Last = FPlatformTime::Seconds();
+				return false;
+			}
+			const FGuid Id = Flow->GetInspectedHeroId();
+			auto Run = [&](EProgressionCommand Action, FName Item = NAME_None, int32 Index = 0)
+			{
+				Modal->Execute(Action, Id, Item, Index);
+			};
+			if (Step == 0)
+			{
+				Original = Expedition->CaptureState();
+				Run(EProgressionCommand::Loadout);
+				Pending = TEXT("slots-locked.png");
+			}
+			else if (Step == 1)
+			{
+				auto State = Original;
+				State.TownGold = 200;
+				for (auto& Hero : State.Heroes) FHeroProgressionRules::AddExperience(Hero, 336);
+				FString Error;
+				if (!Test->TestTrue(TEXT("max level profile"), Expedition->RestoreState(State, Error))) return true;
+				Run(EProgressionCommand::Hero);
+				Pending = TEXT("maximum.png");
+			}
+			else if (Step == 2)
+			{
+				TArray<UWidget*> Widgets;
+				Modal->WidgetTree->GetAllWidgets(Widgets);
+				for (auto* Widget : Widgets)
+					if (auto* Scroll = Cast<UScrollBox>(Widget)) Scroll->ScrollToEnd();
+			}
+			else if (Step == 3) Pending = TEXT("scroll.png");
+			else if (Step == 4)
+			{
+				const auto* Config = Expedition->FindHero(Id)->Definition.LoadSynchronous()->Progression.Get();
+				const auto* First = Config->Acquisitions.FindByPredicate([](const FHeroAcquisition& A){ return A.Step == 1 && !A.DirectionId.IsNone(); });
+				if (!Test->TestNotNull(TEXT("first rank"), First)) return true;
+				Run(EProgressionCommand::Purchase, Config->FindStep(First->DirectionId, 2)->AcquisitionId);
+				Test->TestEqual(TEXT("rank skipped without expense"), Expedition->FindHero(Id)->UnspentPoints, 7);
+				for (int32 Rank = 1; Rank <= 4; ++Rank)
+					Run(EProgressionCommand::Purchase, Config->FindStep(First->DirectionId, Rank)->AcquisitionId);
+				Test->TestEqual(TEXT("four ranks"), Expedition->FindHero(Id)->UnspentPoints, 3);
+				Run(EProgressionCommand::Specialization);
+				Pending = TEXT("specialization.png");
+			}
+			else if (Step == 5)
+			{
+				Run(EProgressionCommand::Loadout);
+				Run(EProgressionCommand::Equip);
+				Test->TestTrue(TEXT("starter removed"), Expedition->FindHero(Id)->AbilitySlots[0].IsNone());
+				Pending = TEXT("empty.png");
+			}
+			else if (Step == 6)
+			{
+				const auto Learned = Expedition->FindHero(Id)->LearnedAbilities;
+				if (Learned.Num() < 2) { Test->AddError(TEXT("missing second skill")); return true; }
+				Run(EProgressionCommand::Equip, Learned[0].AbilityId);
+				Run(EProgressionCommand::Equip, Learned[1].AbilityId, 1);
+				Run(EProgressionCommand::Swap);
+				Test->TestEqual(TEXT("swapped first"), Expedition->FindHero(Id)->AbilitySlots[0], Learned[1].AbilityId);
+				Pending = TEXT("swapped.png");
+			}
+			else if (Step == 7)
+			{
+				Run(EProgressionCommand::Preview);
+				Pending = TEXT("reset.png");
+			}
+			else if (Step == 8 || Step == 9)
+			{
+				if (!Test->TestTrue(TEXT("three heroes"), Original.Heroes.Num() >= 3)) return true;
+				Modal->Execute(EProgressionCommand::Hero, Original.Heroes[Step - 7].HeroId, NAME_None, 0);
+				Pending = Step == 8 ? TEXT("second.png") : TEXT("third.png");
+			}
+			else
+			{
+				FString Error;
+				Test->TestTrue(TEXT("restore original town"), Expedition->RestoreState(Original, Error));
+				Run(EProgressionCommand::Hero);
+			}
+			++Step;
+			Last = FPlatformTime::Seconds();
+			return false;
+		}
 		else if (Stage == 1)
 		{
 			auto* Modal = CastChecked<UHeroProgressionWidget>(Panels()[0]);
@@ -91,6 +185,7 @@ public:
 			Test->TestTrue(TEXT("Slate routes mouse to modal above city"), Hit.ContainsWidget(Close->GetCachedWidget().Get()));
 			Close->OnClicked.Broadcast();
 			Test->TestEqual(TEXT("close removes modal"), Panels().Num(), 0);
+			Test->TestTrue(TEXT("town focus restored"), Flow->HasUserFocus(PC));
 			Test->TestTrue(TEXT("town stays visible"), Flow->IsVisible());
 			Capture(TEXT("02-town-after-close.png"));
 		}
@@ -163,7 +258,9 @@ public:
 	}
 private:
 	FAutomationTestBase* Test;
-	int32 Stage = 0, ClosedCount = 0;
+	const TCHAR* Pending = nullptr;
+	FExpeditionSaveState Original;
+	int32 Step = 0, Stage = 0, ClosedCount = 0;
 	double Last = 0;
 };
 

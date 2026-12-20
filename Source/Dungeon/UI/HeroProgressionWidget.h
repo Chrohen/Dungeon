@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/Button.h"
+#include "UI/DungeonUITheme.h"
 #include "HeroProgressionWidget.generated.h"
 
 class UHeroProgressionWidget;
@@ -33,11 +34,19 @@ public:
 	void Execute(EProgressionCommand Command, FGuid Id, FName Item, int32 SlotIndex);
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
 private:
+	UPROPERTY() FDungeonUIStyle Theme;
+	UPROPERTY() TObjectPtr<class UScrollBox> Catalog;
+	UPROPERTY() TObjectPtr<UVerticalBox> Header;
+	UPROPERTY() TObjectPtr<UVerticalBox> Heroes;
+	UPROPERTY() TObjectPtr<UVerticalBox> ContentRows;
+	class UHorizontalBox* Line();
+	void Heading(const FString& Value);
 	void Close(bool bNotifyHost);
 	void Refresh();
-	void Label(const FString& Text);
-	UProgressionButton* Choice(const FString& Text, EProgressionCommand Command, bool Enabled = true, const FString& Reason = FString());
+	void Label(const FString& Text, bool bAccent = false);
+	UProgressionButton* Choice(const FString& Text, EProgressionCommand Command, bool Enabled = true, const FString& Reason = FString(), bool bActive = false, UHorizontalBox* Bar = nullptr);
 	UPROPERTY() TObjectPtr<UVerticalBox> Rows;
 	FSimpleDelegate Closed;
 	FGuid SelectedHero;

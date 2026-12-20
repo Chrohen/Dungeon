@@ -100,7 +100,7 @@ void UBattleResultWidget::ShowFloorResult(const FFloorResult& Result, EFloorPhas
 	else { ShowScreen(Result.GetOutcome() == EBattleResult::Retreat ? EBattleResultScreen::Retreat : EBattleResultScreen::Defeat); }
 }
 
-FText UBattleResultWidget::MakeFloorSummary(const FFloorResult& Result)
+FText UBattleResultWidget::MakeFloorSummary(const FFloorResult& Result, const UExpeditionSubsystem* Expedition)
 {
 	TArray<FString> Lines;
 	Lines.Add(FText::Format(NSLOCTEXT("BattleResult", "Objective", "Задача: {0}"), Result.GetScenario().MainObjective).ToString());
@@ -116,10 +116,11 @@ FText UBattleResultWidget::MakeFloorSummary(const FFloorResult& Result)
 			Hero.Presence == EHeroBattlePresence::Dead ? NSLOCTEXT("BattleResult", "Dead", "погиб") : NSLOCTEXT("BattleResult", "Evacuated", "эвакуирован")).ToString());
 		if (Result.IsCommitted() && Hero.Presence != EHeroBattlePresence::Dead)
 		{
+			const FHeroRecord* Current = Expedition ? Expedition->FindHero(Hero.HeroId) : nullptr;
 			const int64 XP = Hero.GainedExperienceSixths;
 			const FString Exact = XP % 6 == 0 ? FString::Printf(TEXT("%lld"), XP / 6)
 				: FString::Printf(TEXT("%lld + %lld/6"), XP / 6, XP % 6);
-			Lines.Add(FText::Format(NSLOCTEXT("BattleResult", "HeroProgression", "Получено XP: {0}. Уровень {1}; свободных очков: {2}; слотов: {3}."), FText::FromString(Exact), FText::AsNumber(Hero.Level), FText::AsNumber(Hero.UnspentPoints), FText::AsNumber(Hero.OpenAbilitySlots)).ToString());
+			Lines.Add(FText::Format(NSLOCTEXT("BattleResult", "HeroProgression", "Получено XP: {0}. Уровень {1}; свободных очков: {2}; слотов: {3}."), FText::FromString(Exact), FText::AsNumber(Hero.Level), FText::AsNumber(Current ? Current->UnspentPoints : Hero.UnspentPoints), FText::AsNumber(Hero.OpenAbilitySlots)).ToString());
 		}
 	}
 	Lines.Add(FText::Format(NSLOCTEXT("BattleResult", "FloorXP", "Опыт этажа: {0}"), FText::AsNumber(Result.GetExperienceSixths() / 6)).ToString());
@@ -194,7 +195,7 @@ void UBattleResultWidget::ShowScreen(EBattleResultScreen NewScreen)
 			const UBattleSubsystem* Battle = DungeonUI::GetBattle(*this);
 			const UExpeditionSubsystem* Expedition = Battle != nullptr ? Battle->GetExpedition() : nullptr;
 			const bool bInTown = Expedition != nullptr && Expedition->GetExpedition().Phase == EExpeditionPhase::Town;
-			FString Summary = MakeFloorSummary(FrozenResult).ToString();
+			FString Summary = MakeFloorSummary(FrozenResult, Expedition).ToString();
 			if (Expedition != nullptr)
 			{
 				for (const FFloorHeroResult& Hero : FrozenResult.GetHeroes())
@@ -317,5 +318,11 @@ void UBattleResultWidget::OpenProgression()
  const UExpeditionSubsystem* E = B ? B->GetExpedition() : nullptr;
  if (E && E->GetExpedition().Phase == EExpeditionPhase::Result && FrozenResult.IsCommitted()
   && FrozenResult.IsMainRewardEligible() && TransitionRequest == EFloorTransitionRequest::None)
- { UHeroProgressionWidget::Open(GetOwningPlayer()); }
+ {
+	 UHeroProgressionWidget::Open(GetOwningPlayer(), {}, FSimpleDelegate::CreateWeakLambda(this, [this]()
+	 {
+		 ShowScreen(Screen);
+		 ProgressionButton->SetUserFocus(GetOwningPlayer());
+	 }));
+ }
 }
