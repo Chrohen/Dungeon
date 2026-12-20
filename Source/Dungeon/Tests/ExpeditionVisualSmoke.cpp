@@ -5,6 +5,7 @@
 #include "Engine/World.h"
 #include "UObject/UObjectIterator.h"
 #include "Components/Button.h"
+#include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
 #include "Data/UnitDefinition.h"
 #include "Data/ExpeditionDefinition.h"
@@ -72,12 +73,16 @@ public:
 			Test->TestTrue(TEXT("back focus"), CastChecked<UMenuSettingsWidget>(Menu->GetWidgetFromName(TEXT("SettingsPanel")))->GetWidgetFromName(TEXT("BackButton"))->HasKeyboardFocus());
 			Shot(TEXT("settings.png")); break;
 		case 4:
+		{
 			Escape();
 			Test->TestTrue(TEXT("settings focus restored"), Settings->HasKeyboardFocus());
 			if (!UGameplayStatics::SaveDataToSlot(Bytes, File, 0) || !PC->HasExistingSave()) { Test->AddError(TEXT("test slot unavailable")); return true; }
 			Menu->RefreshMenu();
-			Test->TestFalse(TEXT("visible error"), PC->LastMenuError.IsEmpty());
+			auto* Status = CastChecked<UTextBlock>(Menu->GetWidgetFromName(TEXT("StatusText")));
+			Test->TestTrue(TEXT("visible error"), Status->IsVisible() && !PC->LastMenuError.IsEmpty()
+				&& Status->GetText().EqualTo(PC->LastMenuError));
 			break;
+		}
 		case 5: Shot(TEXT("error.png")); break;
 		case 6: NewGame->OnClicked.Broadcast(); break;
 		case 7:
@@ -290,7 +295,18 @@ public:
 				}
 				Test->TestTrue(TEXT("Two heroes without reserves"), Expedition->GetReserveIds().IsEmpty() && Expedition->GetVacantPartySlots() == 1);
 			}
-			else { FString Error; Expedition->RestoreState(Initial, Error); Panel->ShowTown(); }
+			else
+			{
+				if (bReserve)
+				{
+					auto Extra = Initial.Heroes[0];
+					Extra.HeroId = FGuid::NewGuid();
+					Initial.Heroes.Add(Extra);
+				}
+				FString Error;
+				if (!Test->TestTrue(TEXT("restore party"), Expedition->RestoreState(Initial, Error))) { return true; }
+				Panel->ShowTown();
+			}
 		}
 		else if (Stage == 0)
 		{
@@ -331,6 +347,7 @@ public:
 			// Only the visual fixture is repositioned. Real interaction/evacuation/result buttons are exercised.
 			for (AMonsterUnit* Monster : Battle->GetLivingMonsters())
 			{
+				if (bReserve) { break; }
 				AHeroUnit* Attacker = Battle->GetHeroes()[0];
 				for (const FIntPoint Offset : {FIntPoint(1,0), FIntPoint(-1,0), FIntPoint(0,1), FIntPoint(0,-1)})
 				{ if (Battle->MoveUnitInternal(Attacker, Monster->GridPosition + Offset)) { break; } }
@@ -351,15 +368,42 @@ public:
 				UInteractAction* Action = NewObject<UInteractAction>(); Action->Unit = Hero; Action->ObjectId = Id;
 				Test->TestEqual(TEXT("activate seal"), Battle->TryExecute(Action), EBattleActionResult::Success);
 			}
-			for (int32 Round = 0; Round < 3; ++Round) { Battle->EndPlayerTurn(); }
+		}
+		else if (Stage == 6 && !bEvacuated)
+		{
+			// Living monsters finish their turns asynchronously.
+			if (!Battle->IsPlayerTurn())
+			{
+				if (++Waits < 100) { return false; }
+				Test->AddError(TEXT("Player turn did not resume after seal activation"));
+				return true;
+			}
+			if (RoundsAfterSeals < 3)
+			{
+				++RoundsAfterSeals;
+				Battle->EndPlayerTurn();
+				Last = FPlatformTime::Seconds();
+				return false;
+			}
 			for (AHeroUnit* Hero : Battle->GetHeroes())
 			{
+				if (bReserve && Hero == Battle->GetHeroes().Last())
+				{
+					Hero->SetHealth(0);
+					Hero->MarkDead();
+					Battle->OnUnitChanged.Broadcast(Hero);
+					Battle->CheckBattleEnd();
+					continue;
+				}
 				Battle->MoveUnitInternal(Hero, Battle->GetEvacuationState().ExitTiles[0]);
 				UEvacuateAction* Exit = NewObject<UEvacuateAction>(); Exit->Unit = Hero; Exit->Direction = EEvacuationDirection::Forward;
 				Exit->bConfirmDirection = true; Battle->BuildEvacuationConfirmation(Hero, Exit->Direction, Exit->Confirmation);
 				Test->TestEqual(TEXT("forward exit"), Battle->TryExecute(Exit), EBattleActionResult::Success);
 			}
-			Test->TestEqual(TEXT("victory"), Battle->GetResult(), EBattleResult::Victory);
+			if (!Test->TestEqual(TEXT("victory"), Battle->GetResult(), EBattleResult::Victory)) { return true; }
+			bEvacuated = true;
+			Last = FPlatformTime::Seconds();
+			return false;
 		}
 		else if (Stage == 6) { FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/ExpeditionFlow/04-victory.png"), true, false); }
 		else if (Stage == 7 || Stage == 9 || Stage == 14)
@@ -367,6 +411,38 @@ public:
 			UBattleResultWidget* Result = nullptr;
 			for (TObjectIterator<UBattleResultWidget> It; It; ++It) { if (It->GetWorld() == World) { Result = *It; break; } }
 			if (!Result) { Test->AddError(TEXT("No mandatory result widget")); return true; }
+			if (bReserve && (Stage == 7 || Stage == 14))
+			{
+				Test->TestEqual(TEXT("reserve stays in town"), Expedition->GetReserveIds().Num(), 1);
+				if (Stage == 7)
+				{
+					const auto* Snapshot = Battle->GetFloorResult();
+					if (!Test->TestNotNull(TEXT("committed victory"), Snapshot)) { return true; }
+					Test->TestEqual(TEXT("one loss"), Snapshot->GetFallenHeroIds().Num(), 1);
+					Test->TestFalse(TEXT("victory with living enemies"), Battle->GetLivingMonsters().IsEmpty());
+				}
+				auto* Scroll = CastChecked<UScrollBox>(Result->GetWidgetFromName(TEXT("RewardsText"))->GetParent());
+				auto* Primary = Result->GetWidgetFromName(TEXT("PrimaryButton"));
+				if (!bScrolled)
+				{
+					ButtonPosition = FVector2D(Primary->GetCachedGeometry().GetAbsolutePosition());
+					Scroll->ScrollToEnd();
+					Last = FPlatformTime::Seconds();
+					bScrolled = true;
+					return false;
+				}
+				Test->TestTrue(TEXT("long report scrolls"), Scroll->GetScrollOffset() > 0);
+				Test->TestTrue(TEXT("pinned action"), ButtonPosition.Equals(FVector2D(Primary->GetCachedGeometry().GetAbsolutePosition())));
+				if (!bCaptured)
+				{
+					FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / (Stage == 7 ?
+						TEXT("Screenshots/ExpeditionFlow/victory-end.png") : TEXT("Screenshots/ExpeditionFlow/defeat-end.png")), true, false);
+					Last = FPlatformTime::Seconds();
+					bCaptured = true;
+					return false;
+				}
+				bScrolled = bCaptured = false;
+			}
 			auto ProgressionPanels = [&]()
 			{
 				TArray<UUserWidget*> Found;
@@ -417,6 +493,11 @@ public:
 private:
 	FAutomationTestBase* Test;
 	bool bTownCheck;
+	const bool bReserve = FParse::Param(FCommandLine::Get(), TEXT("UIReserve"));
+	bool bScrolled = false, bCaptured = false;
+	bool bEvacuated = false;
+	int32 RoundsAfterSeals = 0;
+	FVector2D ButtonPosition = FVector2D::ZeroVector;
 	FExpeditionSaveState Initial;
 	int32 Stage = -6, Waits = 0;
 	double Last = 0;

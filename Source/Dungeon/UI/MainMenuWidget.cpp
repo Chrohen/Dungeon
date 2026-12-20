@@ -10,6 +10,7 @@
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
 
 namespace
 {
@@ -19,7 +20,12 @@ void StyleMenu(UUserWidget& Menu, const FDungeonUIStyle& Theme)
 	{
 		if (auto* Border = Cast<UBorder>(Widget))
 		{
-			if (Border->GetName().EndsWith(TEXT("Background")))
+			if (Border->GetName().EndsWith(TEXT("Card")))
+			{
+				Border->SetBrush(FSlateRoundedBoxBrush(Theme.Raised, 4.f, Theme.Border, 1.f));
+				Border->SetBrushColor(FLinearColor::White);
+			}
+			else if (Border->GetName().EndsWith(TEXT("Background")))
 			{
 				Border->SetBrush(Theme.Surface);
 				Border->SetBrushColor(FLinearColor::White);

@@ -157,6 +157,10 @@ void UBattleResultWidget::ShowScreen(EBattleResultScreen NewScreen)
 	{
 		UHeroProgressionWidget::CloseForPlayer(GetOwningPlayer());
 	}
+	if (Screen != NewScreen && NewScreen != EBattleResultScreen::Transition)
+	{
+		CastChecked<UScrollBox>(RewardsText->GetParent())->ScrollToStart();
+	}
 	Screen = NewScreen;
 	Portraits->ClearChildren();
 	ProgressionButton->SetVisibility(FrozenResult.IsCommitted() && FrozenResult.IsMainRewardEligible() && TransitionRequest == EFloorTransitionRequest::None && Screen != EBattleResultScreen::None ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
@@ -248,11 +252,11 @@ void UBattleResultWidget::ShowScreen(EBattleResultScreen NewScreen)
 						Summary += (Next->CacheConfig.bForcePlacement || Next->CacheConfig.Chance > 0)
 							? TEXT("\nДополнительная награда: тайник — 30 золота, если найден и открыт.") : TEXT("\nДополнительная награда: тайника нет.");
 					}
-					else if (FrozenResult.GetOutcome() == EBattleResult::Retreat)
-				{
-					Summary += TEXT("\nОтход через вход. Собранная добыча вернётся в город без основной награды этажа.");
+					else { Summary += TEXT("\nБлижайшая задача: вернуться в город и доставить добычу."); }
 				}
-				else { Summary += TEXT("\nБлижайшая задача: вернуться в город и доставить добычу."); }
+				else if (FrozenResult.GetOutcome() == EBattleResult::Retreat)
+				{
+					Summary = NSLOCTEXT("BattleResult", "RetreatLoot", "Собранная добыча вернётся в город без основной награды этажа.\n\n").ToString() + Summary;
 				}
 				else { Summary += TEXT("\nБлижайшая задача: вернуться в город и собрать новый отряд."); }
 			}
