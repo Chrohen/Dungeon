@@ -1,4 +1,5 @@
 #include "UI/HeroProgressionWidget.h"
+#include "Audio/DungeonAudioSubsystem.h"
 #include "UI/DungeonControls.h"
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
@@ -62,6 +63,7 @@ void UHeroProgressionWidget::CloseForPlayer(APlayerController* Player)
 }
 void UHeroProgressionWidget::Close(bool bNotifyHost)
 {
+	if (bNotifyHost) UDungeonAudioSubsystem::Play(this, EDungeonSound::UICancel);
 	const FSimpleDelegate OnClosed = Closed;
 	Closed.Unbind();
 	RemoveFromParent();
@@ -344,12 +346,22 @@ void UHeroProgressionWidget::Execute(EProgressionCommand Command, FGuid Id, FNam
 	if (IsInViewport()) SetUserFocus(GetOwningPlayer());
 	if (Command != EProgressionCommand::Purchase && Command != EProgressionCommand::Equip && Command != EProgressionCommand::Swap)
 		Catalog->ScrollToStart();
-	if (Command == EProgressionCommand::Hero) { SelectedHero = Id; bPreview = false; Page = 0; Error.Reset(); Refresh(); return; }
+	if (Command == EProgressionCommand::Hero)
+	{
+		if (SelectedHero != Id) UDungeonAudioSubsystem::Play(this, EDungeonSound::UISelect);
+		SelectedHero = Id; bPreview = false; Page = 0; Error.Reset(); Refresh(); return;
+	}
 	auto* E = GetGameInstance()->GetSubsystem<UExpeditionSubsystem>();
+	bool bAccepted = true;
+	EDungeonSound Feedback = EDungeonSound::UISelect;
 	{
 		TGuardValue<bool> Guard(bProcessing, true);
 		Error.Reset();
-		if (Command == EProgressionCommand::Purchase) { E->PurchaseUpgrade(Id, Item, Error); }
+		if (Command == EProgressionCommand::Purchase)
+		{
+			bAccepted = E->PurchaseUpgrade(Id, Item, Error);
+			Feedback = EDungeonSound::UIConfirm;
+		}
 		else if (Command == EProgressionCommand::Equip || Command == EProgressionCommand::Swap)
 		{
 			if (const FHeroRecord* H = E->FindHero(Id))
@@ -357,16 +369,23 @@ void UHeroProgressionWidget::Execute(EProgressionCommand Command, FGuid Id, FNam
 				auto Slots = H->AbilitySlots; Slots.SetNum(H->OpenAbilitySlots);
 				if (Command == EProgressionCommand::Swap && Slots.Num() == 2) { Slots.Swap(0,1); }
 				else if (Command == EProgressionCommand::Equip && Slots.IsValidIndex(SlotIndex)) { Slots[SlotIndex] = Item; }
-				else { return; }
-				E->SetLoadout(Id, Slots, Error);
+				else { UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject); return; }
+				bAccepted = E->SetLoadout(Id, Slots, Error);
 			}
+			else { bAccepted = false; }
 		}
-		else if (Command == EProgressionCommand::Preview) { bPreview = true; Page = 3; }
-		else if (Command == EProgressionCommand::Confirm && bPreview) { E->RespecHero(Id, Error); bPreview = false; Page = 0; }
-		else if (Command == EProgressionCommand::Cancel) { bPreview = false; Page = 0; }
+		else if (Command == EProgressionCommand::Preview) { bPreview = true; Page = 3; Feedback = EDungeonSound::UIClick; }
+		else if (Command == EProgressionCommand::Confirm && bPreview)
+		{
+			bAccepted = E->RespecHero(Id, Error);
+			bPreview = false; Page = 0; Feedback = EDungeonSound::UIConfirm;
+		}
+		else if (Command == EProgressionCommand::Cancel) { bPreview = false; Page = 0; Feedback = EDungeonSound::UICancel; }
 		else if (Command == EProgressionCommand::Acquisitions) { bPreview = false; Page = 0; }
 		else if (Command == EProgressionCommand::Specialization) { bPreview = false; Page = 1; }
 		else if (Command == EProgressionCommand::Loadout) { bPreview = false; Page = 2; }
+		else { bAccepted = false; }
 	}
+	UDungeonAudioSubsystem::Play(this, bAccepted ? Feedback : EDungeonSound::UIReject);
 	Refresh();
 }

@@ -1,4 +1,5 @@
 #include "UI/BattleActionPanelWidget.h"
+#include "Audio/DungeonAudioSubsystem.h"
 #include "UI/DungeonControls.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -143,7 +144,8 @@ void UBattleActionPanelWidget::ToggleAbilityMode()
 	if (Traits.bChooseDamageOrPush) { Options.ModeId = Options.ModeId == TEXT("Push") ? TEXT("Damage") : TEXT("Push"); }
 	else if (Traits.bChoosePushDirection) { Options.ModeId = Options.ModeId == TEXT("Pull") ? TEXT("Push") : TEXT("Pull"); }
 	else { return; }
-	Selection->SetAbilityUseOptions(Options);
+	const bool bApplied = Selection->SetAbilityUseOptions(Options);
+	UDungeonAudioSubsystem::Play(this, bApplied ? EDungeonSound::UISelect : EDungeonSound::UIReject);
 }
 
 void UBattleActionPanelWidget::TogglePushDistance()
@@ -151,7 +153,8 @@ void UBattleActionPanelWidget::TogglePushDistance()
 	if (!Selection.IsValid() || Selection->GetState() != ESelectionState::Aiming) { return; }
 	FAbilityUseOptions Options = Selection->GetAbilityUseOptions();
 	Options.PushDistance = Options.PushDistance == 2 ? 1 : 2;
-	Selection->SetAbilityUseOptions(Options);
+	const bool bApplied = Selection->SetAbilityUseOptions(Options);
+	UDungeonAudioSubsystem::Play(this, bApplied ? EDungeonSound::UISelect : EDungeonSound::UIReject);
 }
 
 void UBattleActionPanelWidget::Refresh()
@@ -265,7 +268,11 @@ void UBattleActionPanelWidget::Refresh()
 void UAbilityTileChoiceButton::Choose() { if (Panel && GetIsEnabled()) { Panel->ChooseTile(Tile, bFollowUp); } }
 void UBattleActionPanelWidget::ChooseTile(FIntPoint Tile, bool bFollowUp)
 {
- if (Selection.IsValid()) { Selection->ChooseAbilityTile(Tile, bFollowUp); }
+ if (Selection.IsValid())
+ {
+  const bool bApplied = Selection->ChooseAbilityTile(Tile, bFollowUp);
+  UDungeonAudioSubsystem::Play(this, bApplied ? EDungeonSound::UISelect : EDungeonSound::UIReject);
+ }
 }
 void UBattleActionPanelWidget::ToggleDashStop()
 {
@@ -274,13 +281,19 @@ void UBattleActionPanelWidget::ToggleDashStop()
  for (int32 Attempt = 1; Attempt <= 2; ++Attempt)
  {
   auto Candidate = Options; Candidate.DashStopDistance = (Options.DashStopDistance + Attempt) % 3;
-  if (Selection->SetAbilityUseOptions(Candidate)) { return; }
+  if (Selection->SetAbilityUseOptions(Candidate))
+  {
+   UDungeonAudioSubsystem::Play(this, EDungeonSound::UISelect);
+   return;
+  }
  }
+ UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject);
 }
 void UBattleActionPanelWidget::ConfirmAbility() { if (Selection.IsValid()) { Selection->ConfirmAbilityTarget(); } }
 void UBattleActionPanelWidget::ClearFollowUp()
 {
  if (!Selection.IsValid()) { return; }
  auto Options = Selection->GetAbilityUseOptions(); Options.bHasFollowUpTile = false; Options.FollowUpTile = FIntPoint::ZeroValue;
- Selection->SetAbilityUseOptions(Options);
+ const bool bApplied = Selection->SetAbilityUseOptions(Options);
+ UDungeonAudioSubsystem::Play(this, bApplied ? EDungeonSound::UICancel : EDungeonSound::UIReject);
 }

@@ -18,6 +18,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnSelectionChanged, ESelectionSt
 
 // Для HUD: сменился юнит под курсором (nullptr - юнита нет)
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnHoveredUnitChanged, ADungeonUnit*, Unit);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnGridCommandResult, EBattleActionResult);
 
 // Стейт-машина выбора героя и прицеливания (TD 7.2). Живёт на ABattlePlayerController.
 // Состояние боя меняет только через UBattleSubsystem::TryExecute. От классов UI не зависит
@@ -28,6 +29,7 @@ class DUNGEON_API UBattleSelectionComponent : public UActorComponent
 
 public:
 	UBattleSelectionComponent();
+	FOnGridCommandResult OnGridCommandResult;
 
 	// ЛКМ. Решение принимается по Target.Unit
 	void HandleSelect(const FCursorTarget& Target);

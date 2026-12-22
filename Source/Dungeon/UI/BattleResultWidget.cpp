@@ -1,4 +1,5 @@
 #include "UI/BattleResultWidget.h"
+#include "Audio/DungeonAudioSubsystem.h"
 #include "UI/HeroProgressionWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "Battle/BattleSubsystem.h"
@@ -291,22 +292,31 @@ void UBattleResultWidget::OnPrimaryClicked()
 		{
 			if (Screen == EBattleResultScreen::Rewards)
 			{
-				if (Battle->BeginFloorTransition()) { ShowFloorResult(*Battle->GetFloorResult(), Battle->GetFloorPhase(), Battle->GetFloorTransitionRequest()); }
+				const bool bAccepted = Battle->BeginFloorTransition();
+				UDungeonAudioSubsystem::Play(this, bAccepted ? EDungeonSound::UIClick : EDungeonSound::UIReject);
+				if (bAccepted) { ShowFloorResult(*Battle->GetFloorResult(), Battle->GetFloorPhase(), Battle->GetFloorTransitionRequest()); }
 			}
 			else
 			{
 				const EFloorTransitionRequest Destination = Screen == EBattleResultScreen::Transition ? EFloorTransitionRequest::Continue : EFloorTransitionRequest::ReturnToTown;
-				if (Battle->RequestFloorTransition(Destination) && Destination == EFloorTransitionRequest::ReturnToTown)
+				const bool bAccepted = Battle->RequestFloorTransition(Destination);
+				UDungeonAudioSubsystem::Play(this, bAccepted ? EDungeonSound::UIConfirm : EDungeonSound::UIReject);
+				if (bAccepted && Destination == EFloorTransitionRequest::ReturnToTown)
 				{ ShowFloorResult(*Battle->GetFloorResult(), Battle->GetFloorPhase(), Battle->GetFloorTransitionRequest()); }
 			}
 		}
-		else if (Screen == EBattleResultScreen::Rewards) { ShowScreen(EBattleResultScreen::Transition); }
+		else if (Screen == EBattleResultScreen::Rewards)
+		{
+			ShowScreen(EBattleResultScreen::Transition);
+			UDungeonAudioSubsystem::Play(this, EDungeonSound::UIClick);
+		}
 		return;
 	}
 	switch (Screen)
 	{
 	case EBattleResultScreen::Rewards:
 		ShowScreen(EBattleResultScreen::Transition);
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UIClick);
 		break;
 	case EBattleResultScreen::Transition:
 	case EBattleResultScreen::Defeat:
@@ -323,8 +333,10 @@ void UBattleResultWidget::OnSecondaryClicked()
 	if (FrozenResult.IsFinalized())
 	{
 		UBattleSubsystem* Battle = DungeonUI::GetBattle(*this);
-		if (FrozenResult.IsCommitted() && Battle != nullptr && Battle->GetFloorInstanceId() == FrozenResult.GetFloorInstanceId()
-			&& Battle->RequestFloorTransition(EFloorTransitionRequest::ReturnToTown))
+		const bool bAccepted = FrozenResult.IsCommitted() && Battle != nullptr && Battle->GetFloorInstanceId() == FrozenResult.GetFloorInstanceId()
+			&& Battle->RequestFloorTransition(EFloorTransitionRequest::ReturnToTown);
+		UDungeonAudioSubsystem::Play(this, bAccepted ? EDungeonSound::UIConfirm : EDungeonSound::UIReject);
+		if (bAccepted)
 		{ ShowFloorResult(*Battle->GetFloorResult(), Battle->GetFloorPhase(), Battle->GetFloorTransitionRequest()); }
 		return;
 	}
@@ -342,8 +354,10 @@ void UBattleResultWidget::RestartBattle()
 	if (GameMode == nullptr)
 	{
 		UE_LOG(LogDungeonBattle, Warning, TEXT("UBattleResultWidget::RestartBattle: there is no ADungeonBattleGameMode, the button does nothing."));
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject);
 		return;
 	}
+	UDungeonAudioSubsystem::Play(this, EDungeonSound::UIConfirm);
 	GameMode->RestartBattle();
 }
 
@@ -354,10 +368,11 @@ void UBattleResultWidget::OpenProgression()
  if (E && E->GetExpedition().Phase == EExpeditionPhase::Result && FrozenResult.IsCommitted()
   && FrozenResult.IsMainRewardEligible() && TransitionRequest == EFloorTransitionRequest::None)
  {
-	 UHeroProgressionWidget::Open(GetOwningPlayer(), {}, FSimpleDelegate::CreateWeakLambda(this, [this]()
+	 UHeroProgressionWidget* Progression = UHeroProgressionWidget::Open(GetOwningPlayer(), {}, FSimpleDelegate::CreateWeakLambda(this, [this]()
 	 {
 		 ShowScreen(Screen);
 		 ProgressionButton->SetUserFocus(GetOwningPlayer());
 	 }));
+	 UDungeonAudioSubsystem::Play(this, Progression ? EDungeonSound::UIClick : EDungeonSound::UIReject);
  }
 }

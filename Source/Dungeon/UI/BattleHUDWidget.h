@@ -4,6 +4,7 @@
 #include "Blueprint/UserWidget.h"
 #include "Battle/BattleTypes.h"
 #include "Input/InputTypes.h"
+#include "TimerManager.h"
 #include "BattleHUDWidget.generated.h"
 
 class AHeroUnit;
@@ -32,6 +33,12 @@ protected:
 	virtual void NativeDestruct() override;
 
 private:
+	void OnGridCommandResult(EBattleActionResult Result);
+	void ClearCommandFeedback();
+	FTimerHandle CommandFeedbackTimer;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> CommandFeedback;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UBattleActionPanelWidget> ActionPanel;
 	UPROPERTY(Transient)

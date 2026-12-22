@@ -1,4 +1,5 @@
 #include "Input/BattleSelectionComponent.h"
+#include "Audio/DungeonAudioSubsystem.h"
 #include "Abilities/AbilityRules.h"
 #include "Battle/BattleSubsystem.h"
 #include "Battle/MoveAction.h"
@@ -104,6 +105,7 @@ void UBattleSelectionComponent::HandleSelect(const FCursorTarget& Target)
 	{
 		// Монстр: выбор другого объекта снимает выбор героя. В Aiming это промах, прицеливание остаётся
 		ClearSelection();
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UICancel);
 	}
 	// Клетка без юнита или вне поля ничего не меняет
 }
@@ -129,35 +131,59 @@ void UBattleSelectionComponent::HandleConfirm(const FCursorTarget& Target)
 		Action->Target = Target.Tile;
 
 		// При Success подсветку снимает OnUnitMoved. При ошибке ничего не меняется
-		Battle->TryExecute(Action);
+		const EBattleActionResult CommandResult = Battle->TryExecute(Action);
+		OnGridCommandResult.Broadcast(CommandResult);
+		const bool bAccepted = CommandResult == EBattleActionResult::Success;
+		UDungeonAudioSubsystem::Play(this, bAccepted ? EDungeonSound::UIConfirm : EDungeonSound::UIReject);
 		return;
 	}
 
 	if (State == ESelectionState::ConfirmEvacuation) { return; }
 	if (State == ESelectionState::Evacuating)
 	{
-		if (Target.Tile != SelectedHero->GridPosition) { return; }
+		if (Target.Tile != SelectedHero->GridPosition)
+		{
+			OnGridCommandResult.Broadcast(EBattleActionResult::InvalidEvacuationZone);
+			UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject);
+			return;
+		}
 		const EEvacuationDirection Direction = Battle->GetEvacuationDirectionAt(Target.Tile);
 		if (Battle->GetEvacuationState().Direction == EEvacuationDirection::None)
 		{
-			if (Battle->BuildEvacuationConfirmation(SelectedHero.Get(), Direction, PendingEvacuation) == EBattleActionResult::Success)
+			const EBattleActionResult CommandResult = Battle->BuildEvacuationConfirmation(SelectedHero.Get(), Direction, PendingEvacuation);
+			OnGridCommandResult.Broadcast(CommandResult);
+			if (CommandResult == EBattleActionResult::Success)
 			{
 				State = ESelectionState::ConfirmEvacuation;
+				UDungeonAudioSubsystem::Play(this, EDungeonSound::UIClick);
 			}
+			else { UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject); }
 			return;
 		}
 		UEvacuateAction* Evacuate = NewObject<UEvacuateAction>();
 		Evacuate->Unit = SelectedHero.Get(); Evacuate->Direction = Direction;
-		Battle->TryExecute(Evacuate);
+		const EBattleActionResult CommandResult = Battle->TryExecute(Evacuate);
+		OnGridCommandResult.Broadcast(CommandResult);
+		const bool bAccepted = CommandResult == EBattleActionResult::Success;
+		UDungeonAudioSubsystem::Play(this, bAccepted ? EDungeonSound::UIConfirm : EDungeonSound::UIReject);
 		return;
 	}
 	if (State == ESelectionState::Interacting)
 	{
 		const FGridObjectOccupant* Object = Battle->GetGrid()->GetModel().GetObjectOccupant(Target.Tile);
-		if (Object == nullptr) { return; }
+		if (Object == nullptr)
+		{
+			OnGridCommandResult.Broadcast(EBattleActionResult::InvalidObject);
+			UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject);
+			return;
+		}
 		UInteractAction* Interact = NewObject<UInteractAction>();
 		Interact->Unit = SelectedHero.Get(); Interact->ObjectId = Object->ObjectId;
-		if (Battle->TryExecute(Interact) == EBattleActionResult::Success && State == ESelectionState::Interacting)
+		const EBattleActionResult CommandResult = Battle->TryExecute(Interact);
+		OnGridCommandResult.Broadcast(CommandResult);
+		const bool bAccepted = CommandResult == EBattleActionResult::Success;
+		UDungeonAudioSubsystem::Play(this, bAccepted ? EDungeonSound::UIConfirm : EDungeonSound::UIReject);
+		if (bAccepted && State == ESelectionState::Interacting)
 		{
 			LeaveActionMode(); RefreshReachable(); RefreshHover();
 		}
@@ -166,17 +192,33 @@ void UBattleSelectionComponent::HandleConfirm(const FCursorTarget& Target)
 	// Aiming: только клетка из CachedTargetable, остальные клики - промах
 	if (!CachedTargetable.Contains(Target.Tile))
 	{
+		OnGridCommandResult.Broadcast(EBattleActionResult::InvalidTarget);
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject);
 		return;
 	}
-	if (!IsAbilityAvailable(SelectedAbility)) { return; }
+	if (!IsAbilityAvailable(SelectedAbility))
+	{
+		OnGridCommandResult.Broadcast(!SelectedHero->CanAct() ? EBattleActionResult::AlreadyActed
+			: SelectedHero->GetAbilities().IsValidIndex(SelectedAbility) && !SelectedHero->GetAbilities()[SelectedAbility].IsReady()
+				? EBattleActionResult::OnCooldown : EBattleActionResult::InvalidAbility);
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject);
+		return;
+	}
 	const auto& Traits = SelectedHero->GetAbilities()[SelectedAbility].Ability.Traits;
 	if (!bAbilityTargetLocked && (Traits.bChooseAreaSubset || Traits.bFollowUpOnKill || Traits.bChooseDashStop
 		|| Traits.bChooseDamageOrPush || Traits.bChoosePushDirection || Traits.bChoosePushDistance))
 	{
 		AbilityTarget = Target.Tile; bAbilityTargetLocked = true;
+		OnGridCommandResult.Broadcast(EBattleActionResult::Success);
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UISelect);
 		RefreshHover(); OnSelectionChanged.Broadcast(State, SelectedHero.Get(), SelectedAbility); return;
 	}
-	if (bAbilityTargetLocked && Target.Tile != AbilityTarget) { return; }
+	if (bAbilityTargetLocked && Target.Tile != AbilityTarget)
+	{
+		OnGridCommandResult.Broadcast(EBattleActionResult::InvalidTarget);
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject);
+		return;
+	}
 	UUseAbilityAction* Action = NewObject<UUseAbilityAction>(GetTransientPackage());
 	Action->Unit = SelectedHero.Get();
 	Action->AbilityIndex = SelectedAbility;
@@ -184,6 +226,8 @@ void UBattleSelectionComponent::HandleConfirm(const FCursorTarget& Target)
 	Action->Options = SelectedUseOptions;
 
 	const EBattleActionResult Result = Battle->TryExecute(Action);
+	OnGridCommandResult.Broadcast(Result);
+	UDungeonAudioSubsystem::Play(this, Result == EBattleActionResult::Success ? EDungeonSound::UIConfirm : EDungeonSound::UIReject);
 
 	// Способность могла завершить бой (OnPhaseChanged -> Locked) или убить героя (OnUnitDied -> Idle):
 	// тогда прежних переходов уже нет
@@ -212,10 +256,12 @@ void UBattleSelectionComponent::HandleCancel()
 	if (IsActionMode())
 	{
 		LeaveActionMode(); RefreshReachable(); RefreshHover();
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UICancel);
 	}
 	else if (State == ESelectionState::HeroSelected)
 	{
 		ClearSelection();
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UICancel);
 	}
 }
 
@@ -309,10 +355,12 @@ void UBattleSelectionComponent::SelectAbility(int32 Index)
 	if (State == ESelectionState::Aiming && Index == SelectedAbility)
 	{
 		ExitAiming();
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UICancel);
 		return;
 	}
 	if (!IsAbilityAvailable(Index))
 	{
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject);
 		return;
 	}
 
@@ -321,6 +369,7 @@ void UBattleSelectionComponent::SelectAbility(int32 Index)
 		LeaveActionMode();
 	}
 	EnterAiming(Index);
+	UDungeonAudioSubsystem::Play(this, State == ESelectionState::Aiming ? EDungeonSound::UISelect : EDungeonSound::UIReject);
 }
 
 void UBattleSelectionComponent::SelectHeroFromCard(AHeroUnit* Hero)
@@ -599,6 +648,7 @@ void UBattleSelectionComponent::SelectHeroByInput(AHeroUnit* Hero)
 	{
 		return;
 	}
+	const bool bWasSelected = SelectedHero.Get() == Hero;
 	switch (State)
 	{
 	case ESelectionState::Idle:
@@ -618,6 +668,10 @@ void UBattleSelectionComponent::SelectHeroByInput(AHeroUnit* Hero)
 		break;
 	default:
 		break;
+	}
+	if (!bWasSelected && SelectedHero.Get() == Hero)
+	{
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UISelect);
 	}
 }
 
@@ -675,19 +729,31 @@ bool UBattleSelectionComponent::CanBeginEvacuation() const
 void UBattleSelectionComponent::BeginInteraction()
 {
 	FNotifyScope Scope(*this);
-	if (!ValidateSelection() || !CanBeginInteraction()) { return; }
+	if (!ValidateSelection() || !CanBeginInteraction())
+	{
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject);
+		return;
+	}
+	const bool bChanged = State != ESelectionState::Interacting;
 	LeaveActionMode();
 	State = ESelectionState::Interacting;
 	RefreshActionTargets();
+	if (bChanged) UDungeonAudioSubsystem::Play(this, EDungeonSound::UISelect);
 }
 
 void UBattleSelectionComponent::BeginEvacuation()
 {
 	FNotifyScope Scope(*this);
-	if (!ValidateSelection() || !CanBeginEvacuation()) { return; }
+	if (!ValidateSelection() || !CanBeginEvacuation())
+	{
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject);
+		return;
+	}
+	const bool bChanged = State != ESelectionState::Evacuating;
 	LeaveActionMode();
 	State = ESelectionState::Evacuating;
 	RefreshActionTargets();
+	if (bChanged) UDungeonAudioSubsystem::Play(this, EDungeonSound::UISelect);
 }
 
 void UBattleSelectionComponent::ConfirmEvacuation(bool bAccepted)
@@ -699,8 +765,13 @@ void UBattleSelectionComponent::ConfirmEvacuation(bool bAccepted)
 		UEvacuateAction* Action = NewObject<UEvacuateAction>();
 		Action->Unit = SelectedHero.Get(); Action->Direction = PendingEvacuation.Direction;
 		Action->bConfirmDirection = true; Action->Confirmation = PendingEvacuation;
-		if (UBattleSubsystem* Battle = GetBattle()) { Battle->TryExecute(Action); }
+		if (UBattleSubsystem* Battle = GetBattle())
+		{
+			const bool bExecuted = Battle->TryExecute(Action) == EBattleActionResult::Success;
+			UDungeonAudioSubsystem::Play(this, bExecuted ? EDungeonSound::UIConfirm : EDungeonSound::UIReject);
+		}
 	}
+	else { UDungeonAudioSubsystem::Play(this, EDungeonSound::UICancel); }
 	if (State == ESelectionState::ConfirmEvacuation)
 	{
 		PendingEvacuation = FEvacuationConfirmation();

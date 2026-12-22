@@ -1,4 +1,5 @@
 #include "UI/BattleHUDWidget.h"
+#include "Audio/DungeonAudioSubsystem.h"
 #include "UI/BattleLayout.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
@@ -16,6 +17,8 @@
 #include "UI/UnitTooltipWidget.h"
 #include "Units/DungeonUnit.h"
 #include "Units/HeroUnit.h"
+#include "TimerManager.h"
+#include "Engine/World.h"
 
 void UBattleHUDWidget::NativeOnInitialized()
 {
@@ -32,6 +35,12 @@ void UBattleHUDWidget::NativeOnInitialized()
 		Cell->SetVerticalAlignment(VAlign_Center);
 		Cell->SetPadding(FMargin(20, 0));
 	}
+	CommandFeedback = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("CommandFeedback"));
+	CommandFeedback->SetFont(Style.Body);
+	CommandFeedback->SetColorAndOpacity(Style.MonsterHP);
+	CommandFeedback->SetWrapTextAt(300.f);
+	CommandFeedback->SetVisibility(ESlateVisibility::Collapsed);
+	Header->AddChildToHorizontalBox(CommandFeedback)->SetPadding(FMargin(12, 0));
 	BattleLayout::Place(*Canvas, BattleLayout::Frame(*WidgetTree, Header, FMargin(16, 6)), {.5, 0}, {0, 0});
 	BattleLayout::Place(*Canvas, SquadPanel, {0, .5}, {12, -54});
 	BattleLayout::Place(*Canvas, HeroPanel, {0, 1}, {12, -6});
@@ -82,6 +91,7 @@ void UBattleHUDWidget::NativeConstruct()
 		BoundSelection = Selection;
 		Selection->OnSelectionChanged.AddDynamic(this, &UBattleHUDWidget::OnSelectionChanged);
 		Selection->OnHoveredUnitChanged.AddDynamic(this, &UBattleHUDWidget::OnHoveredUnitChanged);
+		Selection->OnGridCommandResult.AddUObject(this, &UBattleHUDWidget::OnGridCommandResult);
 	}
 	else
 	{
@@ -99,6 +109,7 @@ void UBattleHUDWidget::NativeConstruct()
 
 void UBattleHUDWidget::NativeDestruct()
 {
+	ClearCommandFeedback();
 	if (UBattleSubsystem* Battle = BoundBattle.Get())
 	{
 		Battle->OnBattleStarted.RemoveDynamic(this, &UBattleHUDWidget::OnBattleStarted);
@@ -111,6 +122,7 @@ void UBattleHUDWidget::NativeDestruct()
 	{
 		Selection->OnSelectionChanged.RemoveDynamic(this, &UBattleHUDWidget::OnSelectionChanged);
 		Selection->OnHoveredUnitChanged.RemoveDynamic(this, &UBattleHUDWidget::OnHoveredUnitChanged);
+		Selection->OnGridCommandResult.RemoveAll(this);
 	}
 	BoundBattle.Reset();
 	BoundSelection.Reset();
@@ -127,12 +139,49 @@ void UBattleHUDWidget::OnEndTurnClicked()
 {
 	if (UBattleSubsystem* Battle = BoundBattle.Get())
 	{
+		if (!Battle->IsPlayerTurn())
+		{
+			UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject);
+			return;
+		}
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UIConfirm);
 		Battle->EndPlayerTurn();
+	}
+}
+
+void UBattleHUDWidget::ClearCommandFeedback()
+{
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(CommandFeedbackTimer);
+	if (CommandFeedback) CommandFeedback->SetVisibility(ESlateVisibility::Collapsed);
+}
+
+void UBattleHUDWidget::OnGridCommandResult(EBattleActionResult Result)
+{
+	ClearCommandFeedback();
+	if (Result == EBattleActionResult::Success || !CommandFeedback) return;
+	FString Reason;
+	switch (Result)
+	{
+	case EBattleActionResult::InvalidTarget: Reason = TEXT("Недоступная цель"); break;
+	case EBattleActionResult::AlreadyMoved: Reason = TEXT("Перемещение уже потрачено"); break;
+	case EBattleActionResult::Unreachable: Reason = TEXT("До клетки не добраться"); break;
+	case EBattleActionResult::Occupied: Reason = TEXT("Клетка занята"); break;
+	case EBattleActionResult::OutOfGrid: Reason = TEXT("Клетка за пределами поля"); break;
+	case EBattleActionResult::InvalidAbility: Reason = TEXT("Способность недоступна"); break;
+	case EBattleActionResult::InvalidUseOptions: Reason = TEXT("Недопустимые параметры способности"); break;
+	default: Reason = FDungeonHint::Explain(Result); break;
+	}
+	CommandFeedback->SetText(FText::FromString(Reason));
+	CommandFeedback->SetVisibility(ESlateVisibility::HitTestInvisible);
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(CommandFeedbackTimer, this, &UBattleHUDWidget::ClearCommandFeedback, 2.f, false);
 	}
 }
 
 void UBattleHUDWidget::OnPhaseChanged(EBattlePhase OldPhase, EBattlePhase NewPhase)
 {
+	ClearCommandFeedback();
 	if (auto* Service = UDungeonTooltipService::Get(this)) Service->Cancel();
 	UnitTooltip->SetUnit(nullptr);
 	UpdatePhase(NewPhase);
@@ -155,6 +204,7 @@ void UBattleHUDWidget::OnBattleEnded(EBattleResult Result)
 
 void UBattleHUDWidget::OnBattleStarted()
 {
+	ClearCommandFeedback();
 	// Новый бой: окно скрыто, панели и подсказка очищены (герои придут по OnUnitSpawned)
 	ResultWindow->Hide();
 	SquadPanel->Clear();
@@ -170,6 +220,7 @@ void UBattleHUDWidget::OnBattleStarted()
 
 void UBattleHUDWidget::OnSelectionChanged(ESelectionState State, AHeroUnit* Hero, int32 AbilityIndex)
 {
+	ClearCommandFeedback();
 	if (auto* Service = UDungeonTooltipService::Get(this)) Service->Cancel();
 	if (BoundSelection.IsValid()) OnHoveredUnitChanged(BoundSelection->GetHoverTarget().Unit.Get());
 	if (BoundBattle.IsValid()) { UpdatePhase(BoundBattle->GetCurrentPhase()); }

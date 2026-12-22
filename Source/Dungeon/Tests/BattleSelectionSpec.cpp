@@ -23,6 +23,7 @@ BEGIN_DEFINE_SPEC(FBattleSelectionSpec, "Dungeon.Input.Selection",
 	FBattleTestWorld TestWorld;
 	UBattleSubsystem* Battle = nullptr;
 	UBattleSelectionComponent* Selection = nullptr;
+	TArray<EBattleActionResult> GridCommandResults;
 
 	// Герои из HeroPlacements: (1,2), (2,1), (3,1)
 	ADungeonUnit* HeroAt(FIntPoint Coord) const { return Battle->GetGrid()->GetModel().GetOccupant(Coord)->Unit.Get(); }
@@ -56,6 +57,8 @@ BEGIN_DEFINE_SPEC(FBattleSelectionSpec, "Dungeon.Input.Selection",
 			Owner->DispatchBeginPlay();
 		}
 		Selection = NewObject<UBattleSelectionComponent>(Owner);
+		GridCommandResults.Reset();
+		Selection->OnGridCommandResult.AddLambda([this](EBattleActionResult Result) { GridCommandResults.Add(Result); });
 		Selection->RegisterComponent();
 		if (!Selection->HasBegunPlay())
 		{
@@ -287,6 +290,7 @@ void FBattleSelectionSpec::Define()
 			if (!StartAndSelectHeroA()) return;
 			AHeroUnit* Hero = HeroA();
 			Selection->HandleConfirm(OnTile(FIntPoint(1, 4)));
+			TestTrue("one accepted move result", GridCommandResults == TArray<EBattleActionResult>{ EBattleActionResult::Success });
 			TestEqual("GridPosition", Hero->GridPosition, FIntPoint(1, 4));
 			TestFalse("CanMove", Hero->CanMove());
 			TestEqual("State", Selection->GetState(), ESelectionState::HeroSelected);
@@ -311,6 +315,8 @@ void FBattleSelectionSpec::Define()
 			Selection->HandleConfirm(OnTile(FIntPoint(7, 7)));
 			Selection->HandleConfirm(OnTile(FIntPoint(2, 1)));
 			Selection->HandleConfirm(OffGrid());
+			TestTrue("specific rejection reasons; off-grid input has no command", GridCommandResults == TArray<EBattleActionResult>{
+				EBattleActionResult::Unreachable, EBattleActionResult::Occupied });
 			TestEqual("GridPosition", Hero->GridPosition, FIntPoint(1, 2));
 			TestTrue("CanMove", Hero->CanMove());
 			TestEqual("State", Selection->GetState(), ESelectionState::HeroSelected);
@@ -323,6 +329,8 @@ void FBattleSelectionSpec::Define()
 			AHeroUnit* Hero = HeroA();
 			Selection->HandleConfirm(OnTile(FIntPoint(1, 3)));
 			Selection->HandleConfirm(OnTile(FIntPoint(1, 4)));
+			TestTrue("accepted command followed by spent move rejection", GridCommandResults == TArray<EBattleActionResult>{
+				EBattleActionResult::Success, EBattleActionResult::AlreadyMoved });
 			TestEqual("GridPosition", Hero->GridPosition, FIntPoint(1, 3));
 			TestEqual("State", Selection->GetState(), ESelectionState::HeroSelected);
 		});
@@ -466,6 +474,9 @@ void FBattleSelectionSpec::Define()
 			ADungeonUnit* Monster = TestWorld.SpawnMonster(FIntPoint(6, 6), 3);
 			Selection->HandleConfirm(OnTile(FIntPoint(6, 6)));
 			Selection->HandleConfirm(OffGrid());
+			Selection->HandleHover(OnTile(FIntPoint(6, 6)));
+			TestTrue("invalid target is reported once; hover and off-grid input stay silent", GridCommandResults == TArray<EBattleActionResult>{
+				EBattleActionResult::InvalidTarget });
 			TestEqual("State", Selection->GetState(), ESelectionState::Aiming);
 			TestEqual("the monster is not hurt", Monster->GetHealth(), 3);
 			TestTrue("the hero can still act", HeroA()->CanAct());
@@ -497,6 +508,7 @@ void FBattleSelectionSpec::Define()
 			AHeroUnit* Hero = HeroA();
 			AMonsterUnit* Monster = TestWorld.SpawnMonster(FIntPoint(3, 2), 3);
 			Selection->HandleConfirm(OnTile(FIntPoint(3, 2)));
+			TestTrue("one accepted ability result", GridCommandResults == TArray<EBattleActionResult>{ EBattleActionResult::Success });
 
 			TestEqual("the monster is hurt", Monster->GetHealth(), 2);
 			TestFalse("the hero has acted", Hero->CanAct());

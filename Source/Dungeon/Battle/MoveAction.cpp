@@ -72,6 +72,7 @@ void UMoveAction::Execute(UBattleSubsystem& Battle)
 	}
 	Unit->MarkMoved();
 	Unit->PlayPath(MoveTemp(Points));
+	Battle.OnUnitWalked.Broadcast(Unit);
 	Battle.OnUnitMoved.Broadcast(Unit, From, Target);
 	Battle.OnUnitChanged.Broadcast(Unit);
 	// Перемещение могло перекрыть снаряд или сдвинуть цель намерения

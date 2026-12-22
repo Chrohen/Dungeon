@@ -1,4 +1,5 @@
 #include "UI/ExpeditionFlowWidget.h"
+#include "Audio/DungeonAudioSubsystem.h"
 #include "UI/UIUtils.h"
 #include "UI/DungeonControls.h"
 #include "UI/HeroProgressionWidget.h"
@@ -365,23 +366,47 @@ void UExpeditionFlowWidget::HandleAction(EExpeditionUIAction Action, const FGuid
 		TGuardValue<bool> Guard(bProcessing, true); Rows->SetIsEnabled(false);
 		SetVisibility(ESlateVisibility::Collapsed);
 		if (APlayerController* PC = GetOwningPlayer()) { PC->SetInputMode(FInputModeGameAndUI()); }
-		GetWorld()->GetSubsystem<UBattleSubsystem>()->ConfirmPreparation(); return;
+		const bool bConfirmed = GetWorld()->GetSubsystem<UBattleSubsystem>()->ConfirmPreparation();
+		UDungeonAudioSubsystem::Play(this, bConfirmed ? EDungeonSound::UIConfirm : EDungeonSound::UIReject);
+		return;
 	}
 	if (E->GetExpedition().Phase != EExpeditionPhase::Town) { return; }
-	if (Action == EExpeditionUIAction::CancelDeparture) { bConfirmingDeparture = false; Refresh(); return; }
-	if (bConfirmingDeparture && Action != EExpeditionUIAction::ConfirmDeparture) { return; }
-	if (Action == EExpeditionUIAction::Progression) { UHeroProgressionWidget::Open(GetOwningPlayer(), InspectedHeroId, FSimpleDelegate::CreateWeakLambda(this, [this]()
+	if (Action == EExpeditionUIAction::CancelDeparture)
 	{
-		Refresh();
-		SetIsFocusable(true);
-		SetUserFocus(GetOwningPlayer());
-	})); return; }
-	if (Action == EExpeditionUIAction::Inspect) { InspectedHeroId = Id; Refresh(); return; }
+		if (bConfirmingDeparture) UDungeonAudioSubsystem::Play(this, EDungeonSound::UICancel);
+		bConfirmingDeparture = false; Refresh(); return;
+	}
+	if (bConfirmingDeparture && Action != EExpeditionUIAction::ConfirmDeparture) { return; }
+	if (Action == EExpeditionUIAction::Progression)
+	{
+		UHeroProgressionWidget* Progression = UHeroProgressionWidget::Open(GetOwningPlayer(), InspectedHeroId, FSimpleDelegate::CreateWeakLambda(this, [this]()
+		{
+			Refresh();
+			SetIsFocusable(true);
+			SetUserFocus(GetOwningPlayer());
+		}));
+		UDungeonAudioSubsystem::Play(this, Progression ? EDungeonSound::UIClick : EDungeonSound::UIReject);
+		return;
+	}
+	if (Action == EExpeditionUIAction::Inspect)
+	{
+		if (InspectedHeroId != Id) UDungeonAudioSubsystem::Play(this, EDungeonSound::UISelect);
+		InspectedHeroId = Id; Refresh(); return;
+	}
 	if (Action == EExpeditionUIAction::Depart || Action == EExpeditionUIAction::ConfirmDeparture)
 	{
-		if (E->CaptureState().SelectedHeroIds.IsEmpty()) { DepartureError = TEXT("Добавьте хотя бы одного героя"); Refresh(); return; }
+		if (E->CaptureState().SelectedHeroIds.IsEmpty())
+		{
+			DepartureError = TEXT("Добавьте хотя бы одного героя");
+			UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject);
+			Refresh(); return;
+		}
 		if (Action == EExpeditionUIAction::Depart && E->GetVacantPartySlots() > 0 && !E->GetReserveIds().IsEmpty())
-		{ bConfirmingDeparture = true; Refresh(); return; }
+		{
+			bConfirmingDeparture = true;
+			UDungeonAudioSubsystem::Play(this, EDungeonSound::UIClick);
+			Refresh(); return;
+		}
 		Depart(); return;
 	}
 	{
@@ -389,13 +414,16 @@ void UExpeditionFlowWidget::HandleAction(EExpeditionUIAction Action, const FGuid
 		if (Action == EExpeditionUIAction::Hire)
 		{
 			FGuid Hired;
-			if (E->HireHero(HireClass, FText(), E->CaptureState().TownVisitId, FGuid::NewGuid(), Hired, HireError)) { InspectedHeroId = Hired; }
+			const bool bHired = E->HireHero(HireClass, FText(), E->CaptureState().TownVisitId, FGuid::NewGuid(), Hired, HireError);
+			if (bHired) { InspectedHeroId = Hired; }
+			UDungeonAudioSubsystem::Play(this, bHired ? EDungeonSound::UIConfirm : EDungeonSound::UIReject);
 		}
 		else if (Action == EExpeditionUIAction::Move)
 		{
 			TArray<FGuid> Party = E->CaptureState().SelectedHeroIds;
 			if (Party.Contains(InspectedHeroId)) { Party.Remove(InspectedHeroId); } else { Party.Add(InspectedHeroId); }
-			E->SelectTownParty(Party, PartyError);
+			const bool bSelected = E->SelectTownParty(Party, PartyError);
+			UDungeonAudioSubsystem::Play(this, bSelected ? EDungeonSound::UISelect : EDungeonSound::UIReject);
 		}
 	}
 	Refresh();
@@ -408,17 +436,24 @@ void UExpeditionFlowWidget::Depart()
 	UBattleSubsystem* B = GetWorld()->GetSubsystem<UBattleSubsystem>();
 	UFloorDefinition* First = GetFirstFloor();
 	if (!GM || !GM->ExpeditionDefinition || GM->ExpeditionDefinition->Goal.IsEmpty() || !First || !First->bRequirePreparationConfirmation)
-	{ DepartureError = TEXT("Экспедиция недоступна: назначьте маршрут и подготовку первого этажа"); Refresh(); return; }
+	{
+		DepartureError = TEXT("Экспедиция недоступна: назначьте маршрут и подготовку первого этажа");
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UIReject);
+		Refresh(); return;
+	}
 	UHeroProgressionWidget::CloseForPlayer(GetOwningPlayer());
+	bool bStarted = false;
 	{
 		TGuardValue<bool> Guard(bProcessing, true); Rows->SetIsEnabled(false);
 		const FExpeditionSaveState Before = E->CaptureState();
-		if (E->StartSelectedExpedition(*GM->ExpeditionDefinition, bConfirmingDeparture, DepartureError)
-			&& !E->StartFloor(*B, First, GM->GridActor, DepartureError))
+		bStarted = E->StartSelectedExpedition(*GM->ExpeditionDefinition, bConfirmingDeparture, DepartureError);
+		if (bStarted && !E->StartFloor(*B, First, GM->GridActor, DepartureError))
 		{
+			bStarted = false;
 			FString RestoreError; E->RestoreState(Before, RestoreError);
 		}
 		bConfirmingDeparture = false;
 	}
+	UDungeonAudioSubsystem::Play(this, bStarted ? EDungeonSound::UIConfirm : EDungeonSound::UIReject);
 	Refresh();
 }

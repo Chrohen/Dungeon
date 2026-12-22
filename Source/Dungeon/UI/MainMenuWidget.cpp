@@ -1,5 +1,6 @@
 #include "UI/MainMenuWidget.h"
 
+#include "Audio/DungeonAudioSubsystem.h"
 #include "Components/Button.h"
 #include "Components/TextBlock.h"
 #include "Core/DungeonMenuPlayerController.h"
@@ -103,8 +104,13 @@ void UMainMenuWidget::FocusDefaultButton()
 
 void UMainMenuWidget::ShowSettings()
 {
+	if (SettingsPanel->GetVisibility() != ESlateVisibility::Visible)
+	{
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UIClick);
+	}
 	MainPanel->SetVisibility(ESlateVisibility::Collapsed);
 	NewGameConfirmPanel->SetVisibility(ESlateVisibility::Collapsed);
+	SettingsPanel->RefreshVolumes();
 	SettingsPanel->SetVisibility(ESlateVisibility::Visible);
 	SettingsPanel->FocusBackButton();
 }
@@ -133,9 +139,11 @@ void UMainMenuWidget::OnNewGameClicked()
 		MainPanel->SetVisibility(ESlateVisibility::Collapsed);
 		NewGameConfirmPanel->SetVisibility(ESlateVisibility::Visible);
 		CancelNewGameButton->SetKeyboardFocus();
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UIClick);
 		return;
 	}
 	Controller->StartNewGame();
+	UDungeonAudioSubsystem::Play(this, Controller->LastMenuError.IsEmpty() ? EDungeonSound::UIConfirm : EDungeonSound::UIReject);
 }
 
 void UMainMenuWidget::OnContinueClicked()
@@ -143,6 +151,7 @@ void UMainMenuWidget::OnContinueClicked()
 	if (ADungeonMenuPlayerController* Controller = GetOwningPlayer<ADungeonMenuPlayerController>())
 	{
 		Controller->ContinueGame();
+		UDungeonAudioSubsystem::Play(this, Controller->LastMenuError.IsEmpty() ? EDungeonSound::UIConfirm : EDungeonSound::UIReject);
 	}
 }
 
@@ -150,6 +159,7 @@ void UMainMenuWidget::OnQuitClicked()
 {
 	if (ADungeonMenuPlayerController* Controller = GetOwningPlayer<ADungeonMenuPlayerController>())
 	{
+		UDungeonAudioSubsystem::Play(this, EDungeonSound::UIConfirm);
 		Controller->QuitGame();
 	}
 }
@@ -159,6 +169,7 @@ void UMainMenuWidget::OnConfirmNewGameClicked()
 	if (ADungeonMenuPlayerController* Controller = GetOwningPlayer<ADungeonMenuPlayerController>())
 	{
 		Controller->StartNewGame();
+		UDungeonAudioSubsystem::Play(this, Controller->LastMenuError.IsEmpty() ? EDungeonSound::UIConfirm : EDungeonSound::UIReject);
 		// Restore the main panel if travel fails before it starts.
 		ShowMainMenu();
 	}
@@ -166,6 +177,7 @@ void UMainMenuWidget::OnConfirmNewGameClicked()
 
 void UMainMenuWidget::OnCancelNewGameClicked()
 {
+	UDungeonAudioSubsystem::Play(this, EDungeonSound::UICancel);
 	ShowMainMenu();
 	NewGameButton->SetKeyboardFocus();
 }
@@ -181,7 +193,7 @@ FReply UMainMenuWidget::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEve
 		}
 		if (SettingsPanel->GetVisibility() == ESlateVisibility::Visible)
 		{
-			OnSettingsClosed();
+			SettingsPanel->CloseSettings();
 			return FReply::Handled();
 		}
 	}

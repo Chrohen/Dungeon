@@ -550,6 +550,7 @@ void UBattleSubsystem::ExecuteAbilityInternal(ADungeonUnit* Source, int32 Abilit
 	}
 
 	// 3. События результата
+	OnAbilityStarted.Broadcast(Source, AbilityIndex);
 	ApplyOutcome(Outcome);
 	if (AHeroUnit* Hero = ::Cast<AHeroUnit>(Source); Hero && Grid)
 	{
@@ -579,7 +580,9 @@ void UBattleSubsystem::ApplyOutcome(const FAbilityOutcome& Outcome)
 			if (Object == nullptr || Object->bDestroyed) { continue; }
 			if (Event.Type == EAbilityEventType::Damage)
 			{
+				const int32 PreviousHealth = Object->Health;
 				Object->Health = FMath::Max(0, Object->Health - Event.Amount);
+				if (Object->Health < PreviousHealth) { OnObjectDamaged.Broadcast(Target.Id, PreviousHealth - Object->Health); }
 				OnObjectChanged.Broadcast(Target.Id);
 			}
 			else if (Event.Type == EAbilityEventType::ObjectDestroyed)
@@ -603,9 +606,13 @@ void UBattleSubsystem::ApplyOutcome(const FAbilityOutcome& Outcome)
 		switch (Event.Type)
 		{
 		case EAbilityEventType::Damage:
+		{
+			const int32 PreviousHealth = Unit->GetHealth();
 			Unit->SetHealth(Unit->GetHealth() - Event.Amount);
+			if (Unit->GetHealth() < PreviousHealth) { OnUnitDamaged.Broadcast(Unit, PreviousHealth - Unit->GetHealth(), Event.bCollision); }
 			OnUnitChanged.Broadcast(Unit);
 			break;
+		}
 		case EAbilityEventType::Heal:
 			Unit->SetHealth(Unit->GetHealth() + Event.Amount);
 			OnUnitChanged.Broadcast(Unit);

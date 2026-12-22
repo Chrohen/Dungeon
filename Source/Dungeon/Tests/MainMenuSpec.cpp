@@ -5,6 +5,7 @@
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
+#include "Components/Slider.h"
 #include "Components/TextBlock.h"
 #include "Core/DungeonBattleGameMode.h"
 #include "Core/DungeonMenuPlayerController.h"
@@ -79,6 +80,17 @@ BEGIN_DEFINE_SPEC(FMainMenuSpec, "Dungeon.UI.MainMenu",
 			bReady &= CheckChild(MainTree, Name, UButton::StaticClass());
 		}
 		bReady &= CheckChild(SettingsTree, TEXT("BackButton"), UButton::StaticClass());
+		bReady &= CheckChild(SettingsTree, TEXT("ResetButton"), UButton::StaticClass());
+		for (const TCHAR* Name : { TEXT("MasterSlider"), TEXT("MusicSlider"), TEXT("SFXSlider"),
+			TEXT("UISlider"), TEXT("AmbienceSlider") })
+		{
+			bReady &= CheckChild(SettingsTree, Name, USlider::StaticClass());
+		}
+		for (const TCHAR* Name : { TEXT("MasterValue"), TEXT("MusicValue"), TEXT("SFXValue"),
+			TEXT("UIValue"), TEXT("AmbienceValue") })
+		{
+			bReady &= CheckChild(SettingsTree, Name, UTextBlock::StaticClass());
+		}
 		if (!bReady) return false;
 
 		Menu.Reset(CreateWidget<UMainMenuWidget>(Controller, MainClass));
@@ -183,6 +195,61 @@ void FMainMenuSpec::Define()
 		TestTrue(TEXT("navigation reuses the same menu instance"), Menu.Get() == MainInstance);
 		TestTrue(TEXT("settings navigation does not travel"), TravelURL().IsEmpty());
 		TestFalse(TEXT("settings navigation does not create a save"), FDungeonSaveStorage::Exists(Slot));
+	});
+
+	It("updates each audio percentage and resets all five controls in the real settings panel", [this]()
+	{
+		if (!CreateMenu()) return;
+		UMenuSettingsWidget* Settings = CastChecked<UMenuSettingsWidget>(Panel(TEXT("SettingsPanel")));
+		Button(TEXT("SettingsButton"))->OnClicked.Broadcast();
+		struct FSettingsControlCase
+		{
+			const TCHAR* SliderName;
+			const TCHAR* ValueName;
+			float Volume;
+		};
+		const FSettingsControlCase Cases[] = {
+			{ TEXT("MasterSlider"), TEXT("MasterValue"), 0.f },
+			{ TEXT("MusicSlider"), TEXT("MusicValue"), 0.37f },
+			{ TEXT("SFXSlider"), TEXT("SFXValue"), 0.61f },
+			{ TEXT("UISlider"), TEXT("UIValue"), 0.84f },
+			{ TEXT("AmbienceSlider"), TEXT("AmbienceValue"), 0.93f }
+		};
+		FNumberFormattingOptions PercentFormat;
+		PercentFormat.SetMaximumFractionalDigits(0);
+		PercentFormat.SetMinimumFractionalDigits(0);
+		for (const FSettingsControlCase& Control : Cases)
+		{
+			USlider* Slider = CastChecked<USlider>(Settings->GetWidgetFromName(FName(Control.SliderName)));
+			TestEqual(TEXT("volume range starts at zero"), Slider->GetMinValue(), 0.f);
+			TestEqual(TEXT("volume range ends at one"), Slider->GetMaxValue(), 1.f);
+			Slider->SetValue(Control.Volume);
+		}
+		for (const FSettingsControlCase& Control : Cases)
+		{
+			USlider* Slider = CastChecked<USlider>(Settings->GetWidgetFromName(FName(Control.SliderName)));
+			UTextBlock* Value = CastChecked<UTextBlock>(Settings->GetWidgetFromName(FName(Control.ValueName)));
+			TestEqual(FString::Printf(TEXT("%s keeps its own value"), Control.SliderName), Slider->GetValue(), Control.Volume);
+			TestEqual(FString::Printf(TEXT("%s shows its own percentage"), Control.ValueName), Value->GetText().ToString(),
+				FText::AsPercent(Control.Volume, &PercentFormat).ToString());
+		}
+
+		// This world has no GameInstance. UI actions must not write the player's audio settings.
+		CastChecked<UButton>(Settings->GetWidgetFromName(TEXT("ResetButton")))->OnClicked.Broadcast();
+		for (const FSettingsControlCase& Control : Cases)
+		{
+			TestEqual(FString::Printf(TEXT("Reset restores %s"), Control.SliderName),
+				CastChecked<USlider>(Settings->GetWidgetFromName(FName(Control.SliderName)))->GetValue(), 1.f);
+			TestEqual(FString::Printf(TEXT("Reset refreshes %s"), Control.ValueName),
+				CastChecked<UTextBlock>(Settings->GetWidgetFromName(FName(Control.ValueName)))->GetText().ToString(),
+				FText::AsPercent(1.f, &PercentFormat).ToString());
+		}
+		TestEqual(TEXT("Reset keeps settings open"), Settings->GetVisibility(), ESlateVisibility::Visible);
+		CastChecked<UButton>(Settings->GetWidgetFromName(TEXT("BackButton")))->OnClicked.Broadcast();
+		Button(TEXT("SettingsButton"))->OnClicked.Broadcast();
+		TestEqual(TEXT("settings can be reopened"), Settings->GetVisibility(), ESlateVisibility::Visible);
+		TestTrue(TEXT("audio controls do not travel"), TravelURL().IsEmpty());
+		TestFalse(TEXT("audio controls do not create a battle save"), FDungeonSaveStorage::Exists(Slot));
 	});
 
 	It("requires confirmation before New Game and requests a fresh battle without deleting the save", [this]()

@@ -114,6 +114,7 @@ public:
 	bool CheckBattleEnd();
 
 	bool IsBattleOver() const { return Result != EBattleResult::None; }
+	bool IsRestoringSave() const { return bRestoringSave; }
 
 	// Спавнит актёр, присваивает ему следующий UnitId, ставит его в модель сетки и добавляет в Units.
 	// Если клетка занята, непроходима или вне поля, уничтожает актёр и возвращает nullptr
@@ -233,6 +234,15 @@ public:
 
 	DECLARE_MULTICAST_DELEGATE_OneParam(FScheduledArrival, FIntPoint);
 	FScheduledArrival OnScheduledArrival;
+	// Presentation events for committed actions. Restore does not emit them.
+	DECLARE_MULTICAST_DELEGATE_OneParam(FUnitWalked, ADungeonUnit*);
+	FUnitWalked OnUnitWalked;
+	DECLARE_MULTICAST_DELEGATE_TwoParams(FAbilityStarted, ADungeonUnit*, int32);
+	FAbilityStarted OnAbilityStarted;
+	DECLARE_MULTICAST_DELEGATE_ThreeParams(FUnitDamaged, ADungeonUnit*, int32, bool);
+	FUnitDamaged OnUnitDamaged;
+	DECLARE_MULTICAST_DELEGATE_TwoParams(FObjectDamaged, int32, int32);
+	FObjectDamaged OnObjectDamaged;
 	UPROPERTY(BlueprintAssignable)
 	FOnFloorTransitionRequested OnFloorTransitionRequested;
 
